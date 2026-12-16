@@ -1,0 +1,139 @@
+import { Heart, Menu, Search, ShoppingBag, User } from 'lucide-react';
+import type { Product } from '../types/store';
+import { BrandLogo } from './BrandLogo';
+
+interface HeaderProps {
+  categories: string[];
+  activeCategory: 'All' | Product['category'];
+  onSelectCategory: (cat: 'All' | Product['category']) => void;
+  onOpenStory: () => void;
+  onOpenSearch: () => void;
+  onOpenWishlist: () => void;
+  onOpenBag: () => void;
+  onOpenAccount: () => void;
+  onOpenMenu: () => void;
+  bagCount: number;
+  hasSavedItems: boolean;
+  userDisplayName: string | null;
+}
+
+export function Header({
+  categories,
+  activeCategory,
+  onSelectCategory,
+  onOpenStory,
+  onOpenSearch,
+  onOpenWishlist,
+  onOpenBag,
+  onOpenAccount,
+  onOpenMenu,
+  bagCount,
+  hasSavedItems,
+  userDisplayName,
+}: HeaderProps) {
+  const navCategories = ['All', ...categories];
+
+  return (
+    <header className="bg-[#090909] text-white border-b border-white/15 sticky top-0 z-30">
+      <div className="max-w-[1440px] mx-auto px-3.5 sm:px-5 md:px-[5vw] h-16 sm:h-[74px] lg:h-[82px] flex items-center justify-between gap-2 sm:gap-4 lg:gap-6">
+        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0 min-w-0">
+          <button
+            type="button"
+            onClick={onOpenMenu}
+            aria-label="Open menu"
+            className="lg:hidden w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center hover:text-[#fa291b] transition-colors cursor-pointer shrink-0"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+          <a
+            href="#top"
+            aria-label="Burnstore home"
+            className="inline-flex items-center shrink-0 focus-visible:outline-2 focus-visible:outline-[#fa291b]"
+          >
+            <BrandLogo size="header" />
+          </a>
+        </div>
+
+        <nav
+          aria-label="Main navigation"
+          className="hidden lg:flex items-center gap-5 xl:gap-9 min-w-0 overflow-x-auto"
+        >
+          {navCategories.map((category) => (
+            <button
+              key={category}
+              type="button"
+              onClick={() => onSelectCategory(category)}
+              className={`font-ui uppercase text-sm xl:text-base whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                activeCategory === category
+                  ? 'text-[#fa291b]'
+                  : 'text-white hover:text-[#fa291b]'
+              }`}
+            >
+              {category === 'All' ? 'Shop all' : category}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={onOpenStory}
+            className="font-ui uppercase text-sm xl:text-base whitespace-nowrap shrink-0 text-white hover:text-[#fa291b] transition-colors cursor-pointer"
+          >
+            Our Story
+          </button>
+        </nav>
+
+        <div className="flex items-center gap-0.5 sm:gap-2 lg:gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenSearch}
+            aria-label="Search products"
+            className="w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center hover:text-[#fa291b] transition-colors cursor-pointer"
+          >
+            <Search className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenWishlist}
+            aria-label="Wishlist"
+            className="relative w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center hover:text-[#fa291b] transition-colors cursor-pointer"
+          >
+            <Heart className="w-5 h-5" />
+            {hasSavedItems && (
+              <span
+                aria-hidden="true"
+                className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-[#fa291b]"
+              />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenAccount}
+            aria-label={userDisplayName ? `Account (${userDisplayName})` : 'Sign in'}
+            className="relative w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center hover:text-[#fa291b] transition-colors cursor-pointer"
+          >
+            <User className="w-5 h-5" />
+            {userDisplayName && (
+              <span
+                aria-hidden="true"
+                className="absolute bottom-2.5 right-2.5 w-2 h-2 rounded-full bg-emerald-400"
+              />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenBag}
+            aria-label={`Shopping bag (${bagCount} items)`}
+            className="relative w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center hover:text-[#fa291b] transition-colors cursor-pointer"
+          >
+            <ShoppingBag className="w-5 h-5" />
+            <span className="tabular-nums absolute top-0.5 right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#fa291b] text-white text-[11px] font-bold flex items-center justify-center">
+              {bagCount}
+            </span>
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+}

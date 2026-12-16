@@ -1,0 +1,73 @@
+@import "tailwindcss";
+
+:root {
+  --paper: #f7f6f2;
+  --ink: #0b0b0c;
+  --crimson: #fa291b;
+  --crimson-dark: #c7190b;
+  --surface: #eceae4;
+  --border-hairline: #d4d1c9;
+  --muted: #585855;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  background-color: var(--paper);
+  color: var(--ink);
+  font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-display {
+  font-family: 'Anton', Impact, sans-serif;
+  letter-spacing: -0.018em;
+}
+
+.font-ui {
+  font-family: 'Barlow', Impact, sans-serif;
+  letter-spacing: 0.045em;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-grit-text {
+  color: #f9f7ef;
+  background: var(--paper) url('/assets/aistudio/grit_5b03bbf4.png') repeat;
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+@keyframes marquee-scroll {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-marquee {
+  display: flex;
+  width: max-content;
+  animation: marquee-scroll 26s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-marquee {
+    animation: none !important;
+  }
+}

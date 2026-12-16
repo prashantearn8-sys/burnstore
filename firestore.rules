@@ -1,0 +1,316 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Primitive Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function isAdmin() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'burnster1826@gmail.com'
+      );
+    }
+
+    // 3. Entity Validators
+    function isValidVariantValue(variants, key) {
+      return !(key in variants) || (variants[key] is int && variants[key] >= 0 && variants[key] <= 10000);
+    }
+
+    function isValidVariantsMap(variants) {
+      return variants is map
+        && variants.keys().size() >= 1
+        && variants.keys().size() <= 8
+        && variants.keys().hasOnly(['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', 'One size'])
+        && isValidVariantValue(variants, 'XS')
+        && isValidVariantValue(variants, 'S')
+        && isValidVariantValue(variants, 'M')
+        && isValidVariantValue(variants, 'L')
+        && isValidVariantValue(variants, 'XL')
+        && isValidVariantValue(variants, 'XXL')
+        && isValidVariantValue(variants, '3XL')
+        && isValidVariantValue(variants, 'One size');
+    }
+
+    function isValidSkuValue(skus, key) {
+      return !(key in skus) || (skus[key] is string && skus[key].size() <= 64);
+    }
+
+    function isValidQikinkSkusMap(skus) {
+      return skus is map
+        && skus.keys().size() <= 8
+        && skus.keys().hasOnly(['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', 'One size'])
+        && isValidSkuValue(skus, 'XS')
+        && isValidSkuValue(skus, 'S')
+        && isValidSkuValue(skus, 'M')
+        && isValidSkuValue(skus, 'L')
+        && isValidSkuValue(skus, 'XL')
+        && isValidSkuValue(skus, 'XXL')
+        && isValidSkuValue(skus, '3XL')
+        && isValidSkuValue(skus, 'One size');
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'price', 'category', 'color', 'description',
+          'imageUrl', 'variants', 'qikinkSkus', 'dropLabel', 'active',
+          'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'price', 'category', 'color', 'description',
+          'imageUrl', 'variants', 'qikinkSkus', 'dropLabel', 'active',
+          'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 64 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 90
+        && data.price is number && data.price > 0 && data.price <= 1000000
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 40
+        && data.color is string && data.color.size() >= 1 && data.color.size() <= 40
+        && data.description is string && data.description.size() >= 4 && data.description.size() <= 500
+        && data.imageUrl is string && data.imageUrl.size() >= 4 && data.imageUrl.size() <= 300
+        && isValidVariantsMap(data.variants)
+        && isValidQikinkSkusMap(data.qikinkSkus)
+        && data.dropLabel is string && data.dropLabel.size() >= 2 && data.dropLabel.size() <= 40
+        && data.active is bool
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isNonIncreasingVariant(oldVariants, newVariants, key) {
+      return !(key in oldVariants) || ((key in newVariants) && newVariants[key] <= oldVariants[key]);
+    }
+
+    function isCustomerStockDecrement() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['variants', 'updatedAt'])
+        && incoming().variants.keys().hasOnly(existing().variants.keys())
+        && incoming().variants.keys().hasAll(existing().variants.keys())
+        && isNonIncreasingVariant(existing().variants, incoming().variants, 'XS')
+        && isNonIncreasingVariant(existing().variants, incoming().variants, 'S')
+        && isNonIncreasingVariant(existing().variants, incoming().variants, 'M')
+        && isNonIncreasingVariant(existing().variants, incoming().variants, 'L')
+        && isNonIncreasingVariant(existing().variants, incoming().variants, 'XL')
+        && isNonIncreasingVariant(existing().variants, incoming().variants, 'XXL')
+        && isNonIncreasingVariant(existing().variants, incoming().variants, '3XL')
+        && isNonIncreasingVariant(existing().variants, incoming().variants, 'One size');
+    }
+
+    function isValidStoreConfig(data) {
+      return data.keys().hasAll([
+          'dropTitle', 'freeShippingThreshold',
+          'shippingFee', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'dropTitle', 'freeShippingThreshold',
+          'shippingFee', 'categories', 'updatedAt'
+        ])
+        && data.dropTitle is string && data.dropTitle.size() >= 2 && data.dropTitle.size() <= 40
+        && data.freeShippingThreshold is number && data.freeShippingThreshold >= 0 && data.freeShippingThreshold <= 100000
+        && data.shippingFee is number && data.shippingFee >= 0 && data.shippingFee <= 5000
+        && (!('categories' in data) || (
+          data.categories is list
+          && data.categories.size() <= 20
+          && (data.categories.size() == 0 || (data.categories[0] is string && data.categories[0].size() >= 2 && data.categories[0].size() <= 40))
+        ))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAddress(addr) {
+      return addr is map
+        && addr.keys().hasAll(['name', 'email', 'phone', 'address', 'city', 'state', 'pincode'])
+        && addr.keys().hasOnly(['name', 'email', 'phone', 'address', 'city', 'state', 'pincode'])
+        && addr.name is string && addr.name.size() >= 2 && addr.name.size() <= 90
+        && addr.email is string && addr.email.size() >= 3 && addr.email.size() <= 120
+        && addr.phone is string && addr.phone.matches('^[6-9][0-9]{9}$')
+        && addr.address is string && addr.address.size() >= 5 && addr.address.size() <= 240
+        && addr.city is string && addr.city.size() >= 2 && addr.city.size() <= 90
+        && addr.state is string && addr.state.size() >= 2 && addr.state.size() <= 90
+        && addr.pincode is string && addr.pincode.matches('^[1-9][0-9]{5}$');
+    }
+
+    function isValidSavedAddress(addr) {
+      return addr is map
+        && addr.keys().hasOnly(['name', 'phone', 'address', 'city', 'state', 'pincode'])
+        && (!('name' in addr) || (addr.name is string && addr.name.size() <= 90))
+        && (!('phone' in addr) || (addr.phone is string && addr.phone.size() <= 15))
+        && (!('address' in addr) || (addr.address is string && addr.address.size() <= 240))
+        && (!('city' in addr) || (addr.city is string && addr.city.size() <= 90))
+        && (!('state' in addr) || (addr.state is string && addr.state.size() <= 90))
+        && (!('pincode' in addr) || (addr.pincode is string && addr.pincode.size() <= 10));
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'wishlist', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'wishlist', 'savedAddress', 'updatedAt'])
+        && data.uid is string && data.uid == request.auth.uid && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() <= 90
+        && data.email is string && data.email.size() <= 120
+        && data.wishlist is list && data.wishlist.size() <= 50
+        && (data.wishlist.size() == 0 || (data.wishlist[0] is string && data.wishlist[0].size() <= 64))
+        && (!('savedAddress' in data) || isValidSavedAddress(data.savedAddress))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrderItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'name', 'qikinkSku', 'size', 'color', 'quantity', 'price', 'imageUrl'])
+        && item.keys().hasOnly(['id', 'name', 'qikinkSku', 'size', 'color', 'quantity', 'price', 'imageUrl'])
+        && item.id is string && item.id.size() >= 1 && item.id.size() <= 64
+        && item.name is string && item.name.size() >= 2 && item.name.size() <= 90
+        && item.qikinkSku is string && item.qikinkSku.size() <= 64
+        && item.size is string && item.size.size() >= 1 && item.size.size() <= 20
+        && item.color is string && item.color.size() >= 1 && item.color.size() <= 40
+        && item.quantity is int && item.quantity >= 1 && item.quantity <= 10
+        && item.price is number && item.price > 0 && item.price <= 1000000
+        && item.imageUrl is string && item.imageUrl.size() >= 4 && item.imageUrl.size() <= 300;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'orderNumber', 'userId', 'requestId', 'items', 'subtotal',
+          'shippingFee', 'total', 'paymentMethod', 'paymentStatus', 'paid',
+          'status', 'customer', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderNumber', 'userId', 'requestId', 'items', 'subtotal',
+          'shippingFee', 'total', 'paymentMethod', 'paymentStatus', 'paid',
+          'status', 'razorpayLinkId', 'razorpayPayUrl', 'qikinkOrderId',
+          'trackingUrl', 'customer', 'createdAt', 'updatedAt'
+        ])
+        && data.orderNumber is string && data.orderNumber.size() >= 4 && data.orderNumber.size() <= 32 && data.orderNumber.matches('^[A-Z0-9\\-]+$')
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.requestId is string && data.requestId.size() >= 8 && data.requestId.size() <= 64 && data.requestId.matches('^[a-zA-Z0-9\\-]+$')
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 20
+        && isValidOrderItem(data.items[0])
+        && data.subtotal is number && data.subtotal > 0 && data.subtotal <= 5000000
+        && data.shippingFee is number && data.shippingFee >= 0 && data.shippingFee <= 5000
+        && data.total is number && data.total == data.subtotal + data.shippingFee
+        && data.paymentMethod in ['cod', 'razorpay']
+        && data.paymentStatus in ['pending', 'paid', 'cod']
+        && data.paid is bool
+        && data.status in ['awaiting_payment', 'pending_fulfillment', 'packed', 'shipped', 'delivered', 'cancelled']
+        && (!('razorpayLinkId' in data) || (data.razorpayLinkId is string && data.razorpayLinkId.size() <= 80))
+        && (!('razorpayPayUrl' in data) || (data.razorpayPayUrl is string && data.razorpayPayUrl.size() <= 300))
+        && (!('qikinkOrderId' in data) || (data.qikinkOrderId is string && data.qikinkOrderId.size() <= 80))
+        && (!('trackingUrl' in data) || (data.trackingUrl is string && data.trackingUrl.size() <= 300))
+        && isValidAddress(data.customer)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isCustomerOrderUpdate() {
+      return existing().userId == request.auth.uid
+        && !(existing().status in ['delivered', 'cancelled'])
+        && (
+          (existing().status == 'awaiting_payment' && incoming().status == 'awaiting_payment' && incoming().diff(existing()).affectedKeys().hasOnly(['razorpayLinkId', 'razorpayPayUrl', 'updatedAt'])) ||
+          (existing().status == 'awaiting_payment' && incoming().status in ['pending_fulfillment', 'cancelled'] && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'paid', 'updatedAt'])) ||
+          (existing().status == 'pending_fulfillment' && !existing().paid && incoming().status == 'cancelled' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+    }
+
+    function isValidAdminRole(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    // 4. Collection Rules
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && incoming().id == productId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || isCustomerStockDecrement());
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    match /storeConfig/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if true;
+      allow create, update: if isAdmin()
+        && isValidId(configId)
+        && isValidStoreConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /orders/{orderId} {
+      allow get: if isVerifiedUser() && isValidId(orderId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().paid == false
+        && incoming().shippingFee == (incoming().subtotal >= 999 ? 0 : 69)
+        && (
+          (incoming().paymentMethod == 'cod' && incoming().paymentStatus == 'cod' && incoming().status == 'pending_fulfillment') ||
+          (incoming().paymentMethod == 'razorpay' && incoming().paymentStatus == 'pending' && incoming().status == 'awaiting_payment')
+        );
+      allow update: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().userId == existing().userId
+        && incoming().orderNumber == existing().orderNumber
+        && incoming().requestId == existing().requestId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || isCustomerOrderUpdate());
+      allow delete: if false;
+    }
+
+    match /admins/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && isValidId(userId)
+        && isValidAdminRole(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time;
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+  }
+}

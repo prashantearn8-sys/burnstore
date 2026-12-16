@@ -1,0 +1,9 @@
+dist
+worker/index.js
+.env*
+!.env.example
+.dev.vars*
+node_modules
+.sites-runtime
+.wrangler
+.state

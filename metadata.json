@@ -1,0 +1,6 @@
+{
+  "name": "Burnstore",
+  "description": "Desi Hip-Hop streetwear, lyric notebooks, and limited-drop accessories with real-time stock, drop countdown, and order tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
