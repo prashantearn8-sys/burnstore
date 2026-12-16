@@ -116,13 +116,24 @@ export function ProductGrid({
         </div>
       ) : (
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-3 gap-y-6 sm:gap-x-4 sm:gap-y-8 md:gap-x-5 md:gap-y-10">
-          {visibleProducts.map((product) => {
+          {visibleProducts.map((product, idx) => {
             const totalStock = getTotalStock(product);
             const isLowStock = totalStock > 0 && totalStock <= 8;
             const isSaved = wishlist.includes(product.id);
+            const delayClass =
+              idx % 4 === 1
+                ? 'delay-75'
+                : idx % 4 === 2
+                  ? 'delay-150'
+                  : idx % 4 === 3
+                    ? 'delay-225'
+                    : '';
 
             return (
-              <article key={product.id} className="group relative flex flex-col">
+              <article
+                key={`${activeCategory}-${product.id}`}
+                className={`animate-card-enter ${delayClass} group relative flex flex-col transition-transform duration-200 ease-out hover:-translate-y-1`}
+              >
                 <div className="relative aspect-square overflow-hidden bg-[#cfcdc7]">
                   <button
                     type="button"
@@ -133,7 +144,7 @@ export function ProductGrid({
                       src={product.imageUrl}
                       alt={`${product.color} ${product.name}`}
                       referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.045]"
+                      className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.05]"
                     />
                   </button>
 
@@ -146,9 +157,9 @@ export function ProductGrid({
                       type="button"
                       onClick={() => onOpenProduct(product.id)}
                       aria-label={`Quick view ${product.name}`}
-                      className="absolute right-2.5 bottom-2.5 sm:right-3 sm:bottom-3 w-10 h-10 sm:w-9 sm:h-9 rounded-full bg-[#0b0b0c] text-white flex items-center justify-center hover:scale-110 transition-transform cursor-pointer"
+                      className="absolute right-2.5 bottom-2.5 sm:right-3 sm:bottom-3 w-10 h-10 sm:w-9 sm:h-9 rounded-full bg-[#0b0b0c] text-white flex items-center justify-center hover:scale-110 active:scale-95 transition-transform duration-150 cursor-pointer"
                     >
-                      <Plus className="w-4 h-4" />
+                      <Plus className="w-4 h-4 transition-transform duration-200 group-hover:rotate-90" />
                     </button>
                   )}
 
@@ -157,11 +168,11 @@ export function ProductGrid({
                     onClick={() => onToggleWishlist(product.id)}
                     aria-label={isSaved ? `Remove ${product.name} from wishlist` : `Save ${product.name}`}
                     aria-pressed={isSaved}
-                    className="absolute right-2.5 top-2.5 sm:right-3 sm:top-3 w-10 h-10 sm:w-9 sm:h-9 rounded-full bg-[#f7f6f2] text-[#0b0b0c] flex items-center justify-center hover:scale-110 transition-transform cursor-pointer"
+                    className="absolute right-2.5 top-2.5 sm:right-3 sm:top-3 w-10 h-10 sm:w-9 sm:h-9 rounded-full bg-[#f7f6f2] text-[#0b0b0c] flex items-center justify-center hover:scale-110 active:scale-95 transition-transform duration-150 cursor-pointer"
                   >
                     <Heart
-                      className={`w-4 h-4 ${
-                        isSaved ? 'fill-[#fa291b] text-[#fa291b]' : 'text-[#0b0b0c]'
+                      className={`w-4 h-4 transition-transform duration-150 ${
+                        isSaved ? 'fill-[#fa291b] text-[#fa291b] scale-110' : 'text-[#0b0b0c]'
                       }`}
                     />
                   </button>

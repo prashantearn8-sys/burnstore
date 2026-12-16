@@ -113,7 +113,7 @@ export function DrawerShell({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[2px]"
+      className="animate-backdrop-fade fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[2px]"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -122,7 +122,7 @@ export function DrawerShell({
         role="dialog"
         aria-modal="true"
         aria-labelledby="drawer-title"
-        className={`h-full bg-[#f7f6f2] text-[#0b0b0c] overflow-y-auto shadow-2xl w-full ${
+        className={`animate-drawer-slide h-full bg-[#f7f6f2] text-[#0b0b0c] overflow-y-auto shadow-2xl w-full ${
           screen.type === 'admin' ? 'max-w-[560px]' : 'max-w-[480px]'
         }`}
       >
