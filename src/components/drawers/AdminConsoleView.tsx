@@ -1,15 +1,21 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ORDER_STATUS_LABELS, formatINR } from '../../data/defaultCatalog';
 import {
+  adminCreateCoupon,
+  adminDeleteCoupon,
   adminDeleteProduct,
   adminDeleteProductImage,
   adminSaveProduct,
   adminSaveStoreConfig,
+  adminToggleCoupon,
   adminUpdateOrder,
   adminUploadProductImage,
+  normalizeCouponCode,
   verifyOrderPayment,
 } from '../../lib/storeService';
 import type {
+  Coupon,
+  CouponDiscountType,
   Order,
   OrderStatus,
   Product,
@@ -19,11 +25,12 @@ import { ProductImage } from '../ProductImage';
 import { ImageGalleryEditor } from './ImageGalleryEditor';
 
 interface AdminConsoleViewProps {
-  activeTab: 'orders' | 'catalog';
-  onChangeTab: (tab: 'orders' | 'catalog') => void;
+  activeTab: 'orders' | 'catalog' | 'coupons';
+  onChangeTab: (tab: 'orders' | 'catalog' | 'coupons') => void;
   products: Product[];
   categories: string[];
   orders: Order[];
+  coupons: Coupon[];
   storeConfig: StoreConfig;
   onNotify: (msg: string) => void;
 }
@@ -40,6 +47,7 @@ export function AdminConsoleView({
   products,
   categories,
   orders,
+  coupons,
   storeConfig,
   onNotify,
 }: AdminConsoleViewProps) {
@@ -56,6 +64,7 @@ export function AdminConsoleView({
   const [newCategory, setNewCategory] = useState<string>(categories[0] || 'T-Shirts');
   const [sizingMode, setSizingMode] = useState<'apparel' | 'onesize'>('apparel');
   const [newPrice, setNewPrice] = useState('999');
+  const [newDiscountedPrice, setNewDiscountedPrice] = useState('');
   const [newColor, setNewColor] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [newImages, setNewImages] = useState<string[]>([]);
@@ -65,8 +74,14 @@ export function AdminConsoleView({
 
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [priceDraft, setPriceDraft] = useState<string>('');
+  const [discountDraft, setDiscountDraft] = useState<string>('');
   const [variantDraft, setVariantDraft] = useState<Record<string, number>>({});
   const [editImages, setEditImages] = useState<string[]>([]);
+
+  const [couponCode, setCouponCode] = useState('');
+  const [couponType, setCouponType] = useState<CouponDiscountType>('percent');
+  const [couponValue, setCouponValue] = useState('10');
+  const [couponMinOrder, setCouponMinOrder] = useState('0');
 
   useEffect(() => {
     if (categories.length > 0 && !categories.includes(newCategory)) {
@@ -130,14 +145,20 @@ export function AdminConsoleView({
   async function handleAddProduct(e: FormEvent) {
     e.preventDefault();
     const cleanedName = newName.trim().slice(0, 90);
-    const priceNum = Math.round(Number(newPrice));
+    const regularPriceNum = Math.round(Number(newPrice));
+    const hasDiscountInput = newDiscountedPrice.trim().length > 0;
+    const discountedNum = hasDiscountInput ? Math.round(Number(newDiscountedPrice)) : 0;
     const qtyNum = Math.min(10000, Math.max(0, Math.floor(Number(newStockQty) || 0)));
     const chosenCategory = (newCategory.trim() || categories[0] || 'Merch').slice(0, 40);
     const cleanedDesc = (newDesc.trim() || 'Limited Desi Hip-Hop drop piece.').slice(0, 1000);
     const cleanedColor = newColor.trim().slice(0, 40);
 
-    if (!cleanedName || !Number.isFinite(priceNum) || priceNum <= 0 || priceNum > 1000000) {
+    if (!cleanedName || !Number.isFinite(regularPriceNum) || regularPriceNum <= 0 || regularPriceNum > 1000000) {
       onNotify('Enter a valid product name and INR price (₹1 – ₹10,00,000).');
+      return;
+    }
+    if (hasDiscountInput && (!Number.isFinite(discountedNum) || discountedNum <= 0 || discountedNum >= regularPriceNum)) {
+      onNotify('Discounted price must be at least ₹1 and less than the regular price.');
       return;
     }
     if (newImages.length === 0) {
@@ -176,7 +197,8 @@ export function AdminConsoleView({
         {
           id,
           name: cleanedName,
-          price: priceNum,
+          price: hasDiscountInput ? discountedNum : regularPriceNum,
+          ...(hasDiscountInput ? { originalPrice: regularPriceNum } : {}),
           category: chosenCategory,
           color: cleanedColor,
           description: cleanedDesc,
@@ -190,6 +212,7 @@ export function AdminConsoleView({
         true,
       );
       setNewName('');
+      setNewDiscountedPrice('');
       setNewColor('');
       setNewDesc('');
       setNewImages([]);
@@ -201,20 +224,61 @@ export function AdminConsoleView({
     }
   }
 
+  async function handleCreateCoupon(e: FormEvent) {
+    e.preventDefault();
+    const cleanedCode = normalizeCouponCode(couponCode);
+    const val = Math.round(Number(couponValue));
+    const minOrder = Math.max(0, Math.round(Number(couponMinOrder) || 0));
+
+    if (cleanedCode.length < 2) {
+      onNotify('Coupon code must be at least 2 characters (letters, numbers, - or _).');
+      return;
+    }
+    if (couponType === 'percent' && (!Number.isFinite(val) || val < 1 || val > 90)) {
+      onNotify('Percentage discount must be between 1% and 90%.');
+      return;
+    }
+    if (couponType === 'flat' && (!Number.isFinite(val) || val < 1 || val > 100000)) {
+      onNotify('Flat discount must be between ₹1 and ₹1,00,000.');
+      return;
+    }
+    if (minOrder > 500000) {
+      onNotify('Minimum order amount cannot exceed ₹5,00,000.');
+      return;
+    }
+
+    setBusyId('create-coupon');
+    try {
+      await adminCreateCoupon({
+        code: cleanedCode,
+        discountType: couponType,
+        discountValue: val,
+        minOrderAmount: minOrder,
+      });
+      setCouponCode('');
+      onNotify(`Coupon ${cleanedCode} saved.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not save coupon.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   return (
     <div className="space-y-5">
-      <div className="flex border-b border-[#c4c1b8] gap-1">
+      <div className="flex border-b border-[#c4c1b8] gap-1 overflow-x-auto">
         {(
           [
             ['orders', `Orders (${orders.length})`],
-            ['catalog', 'Catalog & Drop'],
+            ['catalog', 'Catalog'],
+            ['coupons', `Coupons (${coupons.length})`],
           ] as const
         ).map(([tabKey, label]) => (
           <button
             key={tabKey}
             type="button"
             onClick={() => onChangeTab(tabKey)}
-            className={`font-ui uppercase text-xs px-3 py-2.5 border-b-2 transition-colors cursor-pointer ${
+            className={`font-ui uppercase text-xs px-3 py-2.5 border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
               activeTab === tabKey
                 ? 'border-[#fa291b] text-[#0b0b0c]'
                 : 'border-transparent text-[#585855] hover:text-[#0b0b0c]'
@@ -240,15 +304,26 @@ export function AdminConsoleView({
               return (
                 <div key={order.id} className="py-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-sm tabular-nums">{order.orderNumber}</span>
+                    <span className="font-bold text-sm tabular-nums">
+                      {order.orderNumber}
+                      {order.userId === 'guest' && (
+                        <span className="ml-2 font-ui uppercase text-[10px] px-1.5 py-0.5 bg-[#dfddd6] text-[#2c2c2a]">
+                          Guest
+                        </span>
+                      )}
+                    </span>
                     <span className="font-ui uppercase text-xs">
                       {ORDER_STATUS_LABELS[order.status] || order.status}
                     </span>
                   </div>
 
                   <div className="text-xs text-[#585855] tabular-nums">
-                    {formatINR(order.total)} · {order.paymentMethod.toUpperCase()} ·{' '}
-                    {order.paid ? 'Paid' : 'Unpaid'} · {order.customer.name} ({order.customer.phone})
+                    {formatINR(order.total)}
+                    {order.couponCode && order.discountAmount
+                      ? ` (${order.couponCode}: -${formatINR(order.discountAmount)})`
+                      : ''}{' '}
+                    · {order.paymentMethod.toUpperCase()} · {order.paid ? 'Paid' : 'Unpaid'} ·{' '}
+                    {order.customer.name} ({order.customer.phone})
                   </div>
 
                   <div className="space-y-1 text-xs">
@@ -501,16 +576,32 @@ export function AdminConsoleView({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <label className="block text-xs">
-                Price (₹)
+                Regular Price (₹)
                 <input
                   type="number"
                   min={1}
+                  max={1000000}
                   required
                   value={newPrice}
                   onChange={(e) => setNewPrice(e.target.value)}
                   className="mt-1 w-full border border-[#bdbab0] px-2.5 py-2 sm:py-1.5 text-sm tabular-nums"
                 />
               </label>
+              <label className="block text-xs">
+                Discounted Price (optional, ₹)
+                <input
+                  type="number"
+                  min={1}
+                  max={1000000}
+                  value={newDiscountedPrice}
+                  onChange={(e) => setNewDiscountedPrice(e.target.value)}
+                  placeholder="Leave blank if no discount"
+                  className="mt-1 w-full border border-[#bdbab0] px-2.5 py-2 sm:py-1.5 text-sm tabular-nums"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <label className="block text-xs">
                 Color (optional)
                 <input
@@ -520,16 +611,15 @@ export function AdminConsoleView({
                   className="mt-1 w-full border border-[#bdbab0] px-2.5 py-2 sm:py-1.5 text-sm"
                 />
               </label>
+              <label className="block text-xs">
+                Qikink SKU Prefix
+                <input
+                  value={newSkuPrefix}
+                  onChange={(e) => setNewSkuPrefix(e.target.value)}
+                  className="mt-1 w-full border border-[#bdbab0] px-2.5 py-2 sm:py-1.5 text-sm"
+                />
+              </label>
             </div>
-
-            <label className="block text-xs">
-              Qikink SKU Prefix
-              <input
-                value={newSkuPrefix}
-                onChange={(e) => setNewSkuPrefix(e.target.value)}
-                className="mt-1 w-full border border-[#bdbab0] px-2.5 py-2 sm:py-1.5 text-sm"
-              />
-            </label>
 
             <ImageGalleryEditor
               images={newImages}
@@ -580,8 +670,13 @@ export function AdminConsoleView({
                           <div className="min-w-0">
                             <span className="text-sm font-semibold block truncate">{p.name}</span>
                             <span className="text-xs text-[#585855] tabular-nums">
-                              {p.category} · {formatINR(p.price)} ·{' '}
-                              {(p.imageUrls?.length ?? (p.imageUrl ? 1 : 0))} photo
+                              {p.category} · {formatINR(p.price)}
+                              {p.originalPrice && p.originalPrice > p.price && (
+                                <span className="line-through ml-1 opacity-75">
+                                  {formatINR(p.originalPrice)}
+                                </span>
+                              )}{' '}
+                              · {p.imageUrls?.length ?? (p.imageUrl ? 1 : 0)} photo
                               {(p.imageUrls?.length ?? 1) === 1 ? '' : 's'}
                             </span>
                           </div>
@@ -593,6 +688,7 @@ export function AdminConsoleView({
                               if (isEditing) {
                                 setEditingProductId(null);
                                 setEditImages([]);
+                                setDiscountDraft('');
                               } else {
                                 const initialImages =
                                   p.imageUrls && p.imageUrls.length > 0
@@ -600,8 +696,13 @@ export function AdminConsoleView({
                                     : p.imageUrl
                                       ? [p.imageUrl]
                                       : [];
+                                const hasDiscount =
+                                  typeof p.originalPrice === 'number' && p.originalPrice > p.price;
                                 setEditingProductId(p.id);
-                                setPriceDraft(String(p.price));
+                                setPriceDraft(
+                                  String(hasDiscount ? p.originalPrice : p.price),
+                                );
+                                setDiscountDraft(hasDiscount ? String(p.price) : '');
                                 setVariantDraft({ ...p.variants });
                                 setEditImages(initialImages);
                               }
@@ -646,17 +747,31 @@ export function AdminConsoleView({
                             onNotify={onNotify}
                             compact
                           />
-                          <label className="text-xs block">
-                            Price (₹)
-                            <input
-                              type="number"
-                              min={1}
-                              max={1000000}
-                              value={priceDraft}
-                              onChange={(e) => setPriceDraft(e.target.value)}
-                              className="mt-1 w-full bg-white border border-[#bdbab0] px-2 py-1 text-xs tabular-nums"
-                            />
-                          </label>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <label className="text-xs block">
+                              Regular Price (₹)
+                              <input
+                                type="number"
+                                min={1}
+                                max={1000000}
+                                value={priceDraft}
+                                onChange={(e) => setPriceDraft(e.target.value)}
+                                className="mt-1 w-full bg-white border border-[#bdbab0] px-2 py-1 text-xs tabular-nums"
+                              />
+                            </label>
+                            <label className="text-xs block">
+                              Discounted Price (optional, ₹)
+                              <input
+                                type="number"
+                                min={1}
+                                max={1000000}
+                                value={discountDraft}
+                                onChange={(e) => setDiscountDraft(e.target.value)}
+                                placeholder="No discount"
+                                className="mt-1 w-full bg-white border border-[#bdbab0] px-2 py-1 text-xs tabular-nums"
+                              />
+                            </label>
+                          </div>
                           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                             {Object.entries(variantDraft).map(([size, count]) => (
                               <label key={size} className="text-xs block">
@@ -684,9 +799,25 @@ export function AdminConsoleView({
                             type="button"
                             disabled={busyId === `edit-${p.id}` || imageProcessing}
                             onClick={async () => {
-                              const nextPrice = Math.round(Number(priceDraft) || p.price);
-                              if (nextPrice <= 0 || nextPrice > 1000000) {
-                                onNotify('Enter a valid price (₹1 – ₹10,00,000).');
+                              const regularPrice = Math.round(Number(priceDraft) || p.price);
+                              const hasDiscount = discountDraft.trim().length > 0;
+                              const discountedPrice = hasDiscount
+                                ? Math.round(Number(discountDraft))
+                                : 0;
+
+                              if (regularPrice <= 0 || regularPrice > 1000000) {
+                                onNotify('Enter a valid regular price (₹1 – ₹10,00,000).');
+                                return;
+                              }
+                              if (
+                                hasDiscount &&
+                                (!Number.isFinite(discountedPrice) ||
+                                  discountedPrice <= 0 ||
+                                  discountedPrice >= regularPrice)
+                              ) {
+                                onNotify(
+                                  'Discounted price must be at least ₹1 and less than regular price.',
+                                );
                                 return;
                               }
                               if (editImages.length === 0) {
@@ -712,7 +843,8 @@ export function AdminConsoleView({
                                 await adminSaveProduct(
                                   {
                                     ...p,
-                                    price: nextPrice,
+                                    price: hasDiscount ? discountedPrice : regularPrice,
+                                    originalPrice: hasDiscount ? regularPrice : undefined,
                                     variants: variantDraft,
                                     imageUrl: finalUrls[0],
                                     imageUrls: finalUrls,
@@ -727,6 +859,7 @@ export function AdminConsoleView({
                                 );
                                 setEditingProductId(null);
                                 setEditImages([]);
+                                setDiscountDraft('');
                                 onNotify(`Updated ${p.name}.`);
                               } catch (err) {
                                 onNotify(err instanceof Error ? err.message : 'Update failed.');
@@ -743,6 +876,157 @@ export function AdminConsoleView({
                     </div>
                   );
                 })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'coupons' && (
+        <div className="space-y-6">
+          <form
+            onSubmit={handleCreateCoupon}
+            className="bg-white p-4 border border-[#d4d1c9] space-y-3"
+          >
+            <h3 className="font-ui uppercase text-base">Create Coupon</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label className="block text-xs">
+                Coupon Code
+                <input
+                  required
+                  value={couponCode}
+                  onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+                  placeholder="DROP10"
+                  maxLength={24}
+                  className="mt-1 w-full border border-[#bdbab0] px-2.5 py-2 sm:py-1.5 text-sm uppercase"
+                />
+              </label>
+              <label className="block text-xs">
+                Discount Type
+                <select
+                  value={couponType}
+                  onChange={(e) => setCouponType(e.target.value as CouponDiscountType)}
+                  className="mt-1 w-full border border-[#bdbab0] px-2.5 py-2 sm:py-1.5 text-sm bg-white"
+                >
+                  <option value="percent">Percentage (% off)</option>
+                  <option value="flat">Flat amount (₹ off)</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label className="block text-xs">
+                {couponType === 'percent' ? 'Discount (%)' : 'Discount (₹)'}
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  max={couponType === 'percent' ? 90 : 100000}
+                  value={couponValue}
+                  onChange={(e) => setCouponValue(e.target.value)}
+                  className="mt-1 w-full border border-[#bdbab0] px-2.5 py-2 sm:py-1.5 text-sm tabular-nums"
+                />
+              </label>
+              <label className="block text-xs">
+                Minimum Order (₹)
+                <input
+                  type="number"
+                  min={0}
+                  max={500000}
+                  value={couponMinOrder}
+                  onChange={(e) => setCouponMinOrder(e.target.value)}
+                  className="mt-1 w-full border border-[#bdbab0] px-2.5 py-2 sm:py-1.5 text-sm tabular-nums"
+                />
+              </label>
+            </div>
+
+            <button
+              type="submit"
+              disabled={busyId === 'create-coupon'}
+              className="font-ui uppercase text-xs bg-[#fa291b] hover:bg-[#c7190b] disabled:opacity-50 text-white px-4 py-2.5 tracking-wider cursor-pointer"
+            >
+              Save coupon
+            </button>
+          </form>
+
+          <div className="space-y-2">
+            <h3 className="font-ui uppercase text-base">Active &amp; Saved Coupons</h3>
+            {coupons.length === 0 ? (
+              <p className="text-xs text-[#585855]">No coupons created yet.</p>
+            ) : (
+              <div className="divide-y divide-[#d4d1c9] bg-white border border-[#d4d1c9]">
+                {coupons.map((c) => (
+                  <div
+                    key={c.code}
+                    className="p-3 flex flex-wrap items-center justify-between gap-2 text-sm"
+                  >
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-ui uppercase font-bold text-[#0b0b0c]">
+                          {c.code}
+                        </span>
+                        <span
+                          className={`text-[11px] font-ui uppercase px-1.5 py-0.5 ${
+                            c.active
+                              ? 'bg-[#0b0b0c] text-white'
+                              : 'bg-[#dfddd6] text-[#585855]'
+                          }`}
+                        >
+                          {c.active ? 'Active' : 'Paused'}
+                        </span>
+                      </div>
+                      <div className="text-xs text-[#585855] tabular-nums mt-0.5">
+                        {c.discountType === 'percent'
+                          ? `${c.discountValue}% OFF`
+                          : `${formatINR(c.discountValue)} OFF`}
+                        {c.minOrderAmount > 0
+                          ? ` · Min order ${formatINR(c.minOrderAmount)}`
+                          : ' · No minimum'}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        disabled={busyId === `toggle-${c.code}`}
+                        onClick={async () => {
+                          setBusyId(`toggle-${c.code}`);
+                          try {
+                            await adminToggleCoupon(c);
+                            onNotify(
+                              `${c.code} ${c.active ? 'paused' : 'activated'}.`,
+                            );
+                          } catch (err) {
+                            onNotify(err instanceof Error ? err.message : 'Update failed.');
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
+                        className="text-xs underline underline-offset-4 cursor-pointer"
+                      >
+                        {c.active ? 'Pause' : 'Activate'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === `del-${c.code}`}
+                        onClick={async () => {
+                          setBusyId(`del-${c.code}`);
+                          try {
+                            await adminDeleteCoupon(c.code);
+                            onNotify(`Deleted coupon ${c.code}.`);
+                          } catch (err) {
+                            onNotify(err instanceof Error ? err.message : 'Delete failed.');
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
+                        className="text-xs underline underline-offset-4 text-[#c7190b] cursor-pointer"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </div>

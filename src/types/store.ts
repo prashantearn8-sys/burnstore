@@ -7,6 +7,7 @@ export interface Product {
   id: string;
   name: string;
   price: number;
+  originalPrice?: number;
   category: ProductCategory;
   color?: string;
   description: string;
@@ -75,6 +76,17 @@ export type OrderStatus =
 
 export type PaymentMethod = 'cod' | 'razorpay';
 export type PaymentStatus = 'pending' | 'paid' | 'cod';
+export type CouponDiscountType = 'percent' | 'flat';
+
+export interface Coupon {
+  code: string;
+  discountType: CouponDiscountType;
+  discountValue: number;
+  minOrderAmount: number;
+  active: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
 
 export interface Order {
   id: string;
@@ -83,6 +95,8 @@ export interface Order {
   requestId: string;
   items: OrderItem[];
   subtotal: number;
+  discountAmount?: number;
+  couponCode?: string;
   shippingFee: number;
   total: number;
   paymentMethod: PaymentMethod;
@@ -106,7 +120,6 @@ export interface ServerConfigStatus {
 
 export type DrawerScreen =
   | null
-  | { type: 'product'; productId: string }
   | { type: 'search' }
   | { type: 'wishlist' }
   | { type: 'bag' }
@@ -116,5 +129,5 @@ export type DrawerScreen =
   | { type: 'story' }
   | { type: 'shipping' }
   | { type: 'account' }
-  | { type: 'admin'; tab: 'orders' | 'catalog' }
+  | { type: 'admin'; tab: 'orders' | 'catalog' | 'coupons' }
   | { type: 'menu' };

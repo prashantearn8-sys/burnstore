@@ -34,7 +34,7 @@ export function ProductGrid({
   );
 
   return (
-    <section id="drop" className="max-w-[1440px] mx-auto px-4 sm:px-5 md:px-[5vw] py-8 sm:py-12 md:py-16">
+    <section id="drop" className="w-full px-4 sm:px-6 lg:px-10 py-8 sm:py-12 md:py-16">
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 sm:gap-5 mb-7 sm:mb-9 md:mb-10">
         <div className="flex items-center gap-3">
           <h2 className="font-display uppercase text-4xl sm:text-5xl md:text-6xl leading-none text-[#0b0b0c]">
@@ -121,6 +121,11 @@ export function ProductGrid({
             const totalStock = getTotalStock(product);
             const isLowStock = totalStock > 0 && totalStock <= 8;
             const isSaved = wishlist.includes(product.id);
+            const hasDiscount =
+              typeof product.originalPrice === 'number' && product.originalPrice > product.price;
+            const discountPct = hasDiscount
+              ? Math.round(((product.originalPrice! - product.price) / product.originalPrice!) * 100)
+              : 0;
             const delayClass =
               idx % 4 === 1
                 ? 'delay-75'
@@ -153,14 +158,21 @@ export function ProductGrid({
                       Sold out
                     </span>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => onOpenProduct(product.id)}
-                      aria-label={`Quick view ${product.name}`}
-                      className="absolute right-2.5 bottom-2.5 sm:right-3 sm:bottom-3 w-10 h-10 sm:w-9 sm:h-9 rounded-full bg-[#0b0b0c] text-white flex items-center justify-center hover:scale-110 active:scale-95 transition-transform duration-150 cursor-pointer"
-                    >
-                      <Plus className="w-4 h-4 transition-transform duration-200 group-hover:rotate-90" />
-                    </button>
+                    <>
+                      {hasDiscount && discountPct > 0 && (
+                        <span className="tabular-nums absolute top-2.5 left-2.5 sm:top-3 sm:left-3 bg-[#fa291b] text-white font-ui uppercase text-[11px] sm:text-xs px-2 py-0.5 tracking-wider">
+                          {discountPct}% OFF
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onOpenProduct(product.id)}
+                        aria-label={`Quick view ${product.name}`}
+                        className="absolute right-2.5 bottom-2.5 sm:right-3 sm:bottom-3 w-10 h-10 sm:w-9 sm:h-9 rounded-full bg-[#0b0b0c] text-white flex items-center justify-center hover:scale-110 active:scale-95 transition-transform duration-150 cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4 transition-transform duration-200 group-hover:rotate-90" />
+                      </button>
+                    </>
                   )}
 
                   <button
@@ -187,8 +199,15 @@ export function ProductGrid({
                     {product.name}
                   </h3>
                   <div className="flex items-center justify-between gap-1.5 text-xs sm:text-sm">
-                    <span className="font-bold tabular-nums text-[#0b0b0c]">
-                      {formatINR(product.price)}
+                    <span className="inline-flex items-baseline gap-1.5 tabular-nums">
+                      <span className="font-bold text-[#0b0b0c]">
+                        {formatINR(product.price)}
+                      </span>
+                      {hasDiscount && (
+                        <span className="text-xs text-[#585855] line-through">
+                          {formatINR(product.originalPrice!)}
+                        </span>
+                      )}
                     </span>
                     <span
                       className={`text-xs ${

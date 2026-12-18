@@ -17,7 +17,11 @@
         },
         "price": {
           "type": "number",
-          "description": "Price in INR"
+          "description": "Selling price in INR (discounted price when originalPrice is set)"
+        },
+        "originalPrice": {
+          "type": "number",
+          "description": "Optional pre-discount MRP/regular price in INR"
         },
         "category": {
           "type": "string",
@@ -174,6 +178,15 @@
         "subtotal": {
           "type": "number"
         },
+        "discountAmount": {
+          "type": "number"
+        },
+        "couponCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
         "shippingFee": {
           "type": "number"
         },
@@ -290,6 +303,49 @@
         }
       },
       "required": ["id", "dataUrl", "createdAt"]
+    },
+    "Coupon": {
+      "title": "Coupon",
+      "description": "Promo coupon code with percentage or flat INR discount.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "discountType": {
+          "type": "string",
+          "enum": ["percent", "flat"]
+        },
+        "discountValue": {
+          "type": "number"
+        },
+        "minOrderAmount": {
+          "type": "number"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "code",
+        "discountType",
+        "discountValue",
+        "minOrderAmount",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -301,6 +357,10 @@
       "schema": { "$ref": "#/entities/ProductImage" },
       "description": "Immutable compressed product images referenced by products via firestore-img:<imageId>."
     },
+    "/coupons/{couponId}": {
+      "schema": { "$ref": "#/entities/Coupon" },
+      "description": "Storefront promo coupons; single-code lookup is public while listing and mutations are admin-only."
+    },
     "/storeConfig/{configId}": {
       "schema": { "$ref": "#/entities/StoreConfig" },
       "description": "Public store drop title and shipping configuration."
@@ -311,7 +371,7 @@
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },
-      "description": "Customer orders isolated by owner UID and store admin."
+      "description": "Customer orders isolated by owner UID (or 'guest' on create) and store admin."
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminRole" },

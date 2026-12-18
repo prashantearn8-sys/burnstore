@@ -5,8 +5,12 @@ import { BrandLogo } from './BrandLogo';
 interface HeaderProps {
   categories: string[];
   activeCategory: 'All' | Product['category'];
+  isStoreHome: boolean;
+  isContactPage: boolean;
+  onGoHome: () => void;
   onSelectCategory: (cat: 'All' | Product['category']) => void;
   onOpenStory: () => void;
+  onOpenContact: () => void;
   onOpenSearch: () => void;
   onOpenWishlist: () => void;
   onOpenBag: () => void;
@@ -20,8 +24,12 @@ interface HeaderProps {
 export function Header({
   categories,
   activeCategory,
+  isStoreHome,
+  isContactPage,
+  onGoHome,
   onSelectCategory,
   onOpenStory,
+  onOpenContact,
   onOpenSearch,
   onOpenWishlist,
   onOpenBag,
@@ -35,7 +43,7 @@ export function Header({
 
   return (
     <header className="bg-[#090909] text-white border-b border-white/15 sticky top-0 z-30">
-      <div className="max-w-[1440px] mx-auto px-3.5 sm:px-5 md:px-[5vw] h-16 sm:h-[74px] lg:h-[82px] flex items-center justify-between gap-2 sm:gap-4 lg:gap-6">
+      <div className="w-full px-4 sm:px-6 lg:px-10 h-16 sm:h-[74px] lg:h-[82px] flex items-center justify-between gap-2 sm:gap-4 lg:gap-6">
         <div className="flex items-center gap-1.5 sm:gap-3 shrink-0 min-w-0">
           <button
             type="button"
@@ -46,8 +54,12 @@ export function Header({
             <Menu className="w-5 h-5" />
           </button>
           <a
-            href="#top"
+            href="/"
             aria-label="Burnstore home"
+            onClick={(e) => {
+              e.preventDefault();
+              onGoHome();
+            }}
             className="inline-flex items-center shrink-0 focus-visible:outline-2 focus-visible:outline-[#fa291b]"
           >
             <BrandLogo size="header" />
@@ -59,7 +71,7 @@ export function Header({
           className="hidden lg:flex items-center gap-5 xl:gap-9 min-w-0 overflow-x-auto"
         >
           {navCategories.map((category) => {
-            const isActive = activeCategory === category;
+            const isActive = isStoreHome && activeCategory === category;
             return (
               <button
                 key={category}
@@ -82,6 +94,20 @@ export function Header({
           >
             Our Story
           </button>
+          <a
+            href="/contact"
+            onClick={(e) => {
+              e.preventDefault();
+              onOpenContact();
+            }}
+            className={`relative py-1 font-ui uppercase text-sm xl:text-base whitespace-nowrap shrink-0 transition-colors cursor-pointer after:content-[''] after:absolute after:left-0 after:bottom-0 after:w-full after:h-[2px] after:bg-[#fa291b] after:origin-left after:transition-transform after:duration-200 ${
+              isContactPage
+                ? 'text-[#fa291b] after:scale-x-100'
+                : 'text-white hover:text-[#fa291b] after:scale-x-0 hover:after:scale-x-100'
+            }`}
+          >
+            Contact
+          </a>
         </nav>
 
         <div className="flex items-center gap-0.5 sm:gap-2 lg:gap-3 shrink-0">

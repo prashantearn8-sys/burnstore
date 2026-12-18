@@ -15,6 +15,12 @@ interface OrdersViewProps {
 
 function formatDate(createdAt: unknown): string {
   if (!createdAt) return 'Just now';
+  if (typeof createdAt === 'string') {
+    const d = new Date(createdAt);
+    return Number.isNaN(d.getTime())
+      ? 'Recent'
+      : d.toLocaleDateString('en-IN', { dateStyle: 'medium' });
+  }
   if (typeof createdAt === 'object' && createdAt !== null && 'toDate' in createdAt) {
     return (createdAt as { toDate: () => Date })
       .toDate()
@@ -32,11 +38,12 @@ export function OrdersView({
 }: OrdersViewProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  if (!user) {
+  if (!user && orders.length === 0) {
     return (
       <div className="space-y-4">
         <p className="text-sm text-[#585855]">
-          Sign in with Google to view your Burnstore order history and shipment tracking updates.
+          Guest orders placed on this device appear here. Sign in with Google to view your synced
+          Burnstore order history across devices.
         </p>
         <button
           type="button"
@@ -66,6 +73,18 @@ export function OrdersView({
 
   return (
     <div className="divide-y divide-[#c4c1b8]">
+      {!user && (
+        <div className="pb-4 flex items-center justify-between gap-3 text-xs text-[#585855]">
+          <span>Showing guest orders saved on this browser.</span>
+          <button
+            type="button"
+            onClick={() => void onSignIn()}
+            className="font-ui uppercase text-[#0b0b0c] underline underline-offset-4 hover:text-[#fa291b] shrink-0 cursor-pointer"
+          >
+            Sign in
+          </button>
+        </div>
+      )}
       {orders.map((order) => (
         <div key={order.id} className="py-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
@@ -79,6 +98,9 @@ export function OrdersView({
             {formatDate(order.createdAt)} ·{' '}
             {order.paid ? 'Paid' : order.paymentMethod === 'cod' ? 'COD' : 'Unpaid'} ·{' '}
             {formatINR(order.total)}
+            {order.couponCode && order.discountAmount
+              ? ` (${order.couponCode}: -${formatINR(order.discountAmount)})`
+              : ''}
           </div>
 
           <div className="space-y-2">
@@ -155,7 +177,7 @@ export function OrdersView({
                 Check payment
               </button>
             )}
-            {order.status === 'pending_fulfillment' && !order.paid && (
+            {user && order.status === 'pending_fulfillment' && !order.paid && (
               <button
                 type="button"
                 disabled={busyId === order.id}

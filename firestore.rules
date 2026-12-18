@@ -75,13 +75,14 @@ service cloud.firestore {
           'sortOrder', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'name', 'price', 'category', 'color', 'description',
+          'id', 'name', 'price', 'originalPrice', 'category', 'color', 'description',
           'imageUrl', 'imageUrls', 'variants', 'qikinkSkus', 'dropLabel', 'active',
           'sortOrder', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 64 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 90
         && data.price is number && data.price > 0 && data.price <= 1000000
+        && (!('originalPrice' in data) || (data.originalPrice is number && data.originalPrice > data.price && data.originalPrice <= 1000000))
         && data.category is string && data.category.size() >= 1 && data.category.size() <= 40
         && (!('color' in data) || (data.color is string && data.color.size() <= 40))
         && data.description is string && data.description.size() >= 1 && data.description.size() <= 1000
@@ -199,6 +200,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'orderNumber', 'userId', 'requestId', 'items', 'subtotal',
+          'discountAmount', 'couponCode',
           'shippingFee', 'total', 'paymentMethod', 'paymentStatus', 'paid',
           'status', 'razorpayLinkId', 'razorpayPayUrl', 'qikinkOrderId',
           'trackingUrl', 'customer', 'createdAt', 'updatedAt'
@@ -209,8 +211,15 @@ service cloud.firestore {
         && data.items is list && data.items.size() >= 1 && data.items.size() <= 20
         && isValidOrderItem(data.items[0])
         && data.subtotal is number && data.subtotal > 0 && data.subtotal <= 5000000
+        && (!('couponCode' in data) || (data.couponCode is string && data.couponCode.size() >= 2 && data.couponCode.size() <= 24 && data.couponCode.matches('^[A-Z0-9_\\-]+$')))
+        && (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount < data.subtotal))
         && data.shippingFee is number && data.shippingFee >= 0 && data.shippingFee <= 5000
-        && data.total is number && data.total == data.subtotal + data.shippingFee
+        && data.total is number
+        && data.total >= 1
+        && (
+          ('discountAmount' in data && data.total == data.subtotal - data.discountAmount + data.shippingFee) ||
+          (!('discountAmount' in data) && data.total == data.subtotal + data.shippingFee)
+        )
         && data.paymentMethod in ['cod', 'razorpay']
         && data.paymentStatus in ['pending', 'paid', 'cod']
         && data.paid is bool
@@ -253,6 +262,37 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidCoupon(data) {
+      return data.keys().hasAll(['code', 'discountType', 'discountValue', 'minOrderAmount', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'discountType', 'discountValue', 'minOrderAmount', 'active', 'createdAt', 'updatedAt'])
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 24 && data.code.matches('^[A-Z0-9_\\-]+$')
+        && data.discountType in ['percent', 'flat']
+        && data.discountValue is number
+        && data.discountValue > 0
+        && (data.discountType == 'percent' ? data.discountValue <= 90 : data.discountValue <= 100000)
+        && data.minOrderAmount is number && data.minOrderAmount >= 0 && data.minOrderAmount <= 500000
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrderCoupon(data) {
+      return (!('couponCode' in data) && (!('discountAmount' in data) || data.discountAmount == 0))
+        || (
+          'couponCode' in data
+          && 'discountAmount' in data
+          && data.discountAmount > 0
+          && exists(/databases/$(database)/documents/coupons/$(data.couponCode))
+          && get(/databases/$(database)/documents/coupons/$(data.couponCode)).data.active == true
+          && data.subtotal >= get(/databases/$(database)/documents/coupons/$(data.couponCode)).data.minOrderAmount
+          && (
+            get(/databases/$(database)/documents/coupons/$(data.couponCode)).data.discountType == 'flat'
+              ? data.discountAmount <= get(/databases/$(database)/documents/coupons/$(data.couponCode)).data.discountValue
+              : data.discountAmount * 100 <= data.subtotal * get(/databases/$(database)/documents/coupons/$(data.couponCode)).data.discountValue + 99
+          )
+        );
+    }
+
     // 4. Collection Rules
     match /products/{productId} {
       allow get: if isValidId(productId);
@@ -263,8 +303,7 @@ service cloud.firestore {
         && incoming().id == productId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerifiedUser()
-        && isValidId(productId)
+      allow update: if isValidId(productId)
         && isValidProduct(incoming())
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
@@ -297,18 +336,20 @@ service cloud.firestore {
     match /orders/{orderId} {
       allow get: if isVerifiedUser() && isValidId(orderId) && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
-      allow create: if isVerifiedUser()
-        && isValidId(orderId)
+      allow create: if isValidId(orderId)
         && isValidOrder(incoming())
-        && incoming().userId == request.auth.uid
+        && (
+          (isVerifiedUser() && incoming().userId == request.auth.uid) ||
+          (request.auth == null && incoming().userId == 'guest')
+        )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().paid == false
         && incoming().shippingFee == (incoming().subtotal >= 999 ? 0 : 69)
-        && (
-          (incoming().paymentMethod == 'cod' && incoming().paymentStatus == 'cod' && incoming().status == 'pending_fulfillment') ||
-          (incoming().paymentMethod == 'razorpay' && incoming().paymentStatus == 'pending' && incoming().status == 'awaiting_payment')
-        );
+        && incoming().paymentMethod == 'razorpay'
+        && incoming().paymentStatus == 'pending'
+        && incoming().status == 'awaiting_payment'
+        && isValidOrderCoupon(incoming());
       allow update: if isVerifiedUser()
         && isValidId(orderId)
         && isValidOrder(incoming())
@@ -316,9 +357,29 @@ service cloud.firestore {
         && incoming().orderNumber == existing().orderNumber
         && incoming().requestId == existing().requestId
         && incoming().createdAt == existing().createdAt
+        && (!('couponCode' in existing()) ? !('couponCode' in incoming()) : ('couponCode' in incoming() && incoming().couponCode == existing().couponCode))
+        && (!('discountAmount' in existing()) ? !('discountAmount' in incoming()) : ('discountAmount' in incoming() && incoming().discountAmount == existing().discountAmount))
         && incoming().updatedAt == request.time
         && (isAdmin() || isCustomerOrderUpdate());
       allow delete: if false;
+    }
+
+    match /coupons/{couponId} {
+      allow get: if isValidId(couponId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(couponId)
+        && isValidCoupon(incoming())
+        && incoming().code == couponId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(couponId)
+        && isValidCoupon(incoming())
+        && incoming().code == existing().code
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(couponId);
     }
 
     match /productImages/{imageId} {

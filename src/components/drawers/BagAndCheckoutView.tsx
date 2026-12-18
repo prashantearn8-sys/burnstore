@@ -1,11 +1,18 @@
 import { useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
 import { calculateShipping, formatINR } from '../../data/defaultCatalog';
-import { placeOrderCheckout } from '../../lib/storeService';
+import {
+  calculateCouponDiscount,
+  lookupCoupon,
+  normalizeCouponCode,
+  placeOrderCheckout,
+} from '../../lib/storeService';
 import { ProductImage } from '../ProductImage';
 import type {
   CartItem,
+  Coupon,
   CustomerAddress,
+  Order,
   PaymentMethod,
   Product,
   ServerConfigStatus,
@@ -22,6 +29,8 @@ interface BagAndCheckoutViewProps {
   serverStatus: ServerConfigStatus;
   user: User | null;
   userProfile: UserProfile | null;
+  appliedCoupon: Coupon | null;
+  onApplyCoupon: (coupon: Coupon | null) => void;
   onUpdateQty: (index: number, delta: number) => void;
   onRemoveItem: (index: number) => void;
   onGoCheckout: () => void;
@@ -33,6 +42,7 @@ interface BagAndCheckoutViewProps {
     orderId: string;
     orderNumber: string;
     isDemo: boolean;
+    guestOrder?: Order;
   }) => void;
   onNotify: (msg: string) => void;
 }
@@ -46,6 +56,8 @@ export function BagAndCheckoutView({
   serverStatus,
   user,
   userProfile,
+  appliedCoupon,
+  onApplyCoupon,
   onUpdateQty,
   onRemoveItem,
   onGoCheckout,
@@ -56,8 +68,10 @@ export function BagAndCheckoutView({
   onCheckoutSuccess,
   onNotify,
 }: BagAndCheckoutViewProps) {
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('razorpay');
+  const paymentMethod: PaymentMethod = 'razorpay';
   const [submitting, setSubmitting] = useState(false);
+  const [couponInput, setCouponInput] = useState('');
+  const [couponBusy, setCouponBusy] = useState(false);
   const [requestId] = useState(() => crypto.randomUUID());
 
   const [form, setForm] = useState<CustomerAddress>(() => ({
@@ -83,13 +97,93 @@ export function BagAndCheckoutView({
     (sum, item) => sum + item.product.price * item.line.qty,
     0,
   );
+  const discountAmount = calculateCouponDiscount(subtotal, appliedCoupon);
   const shippingFee = calculateShipping(
     subtotal,
     storeConfig.freeShippingThreshold,
     storeConfig.shippingFee,
   );
-  const total = subtotal + shippingFee;
+  const total = Math.max(1, subtotal - discountAmount + shippingFee);
   const remainingForFree = Math.max(0, storeConfig.freeShippingThreshold - subtotal);
+
+  async function handleApplyCouponClick() {
+    const code = normalizeCouponCode(couponInput);
+    if (code.length < 2) {
+      onNotify('Enter a valid coupon code.');
+      return;
+    }
+    setCouponBusy(true);
+    try {
+      const found = await lookupCoupon(code);
+      if (!found || !found.active) {
+        onNotify('Coupon code not found or inactive.');
+        return;
+      }
+      if (subtotal < found.minOrderAmount) {
+        onNotify(
+          `Add ${formatINR(found.minOrderAmount - subtotal)} more to use ${found.code}.`,
+        );
+        return;
+      }
+      onApplyCoupon(found);
+      setCouponInput('');
+      const saved = calculateCouponDiscount(subtotal, found);
+      onNotify(`${found.code} applied — ${formatINR(saved)} off.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not verify coupon.');
+    } finally {
+      setCouponBusy(false);
+    }
+  }
+
+  const couponBox = (
+    <div className="bg-[#eceae4] border border-[#d4d1c9] p-3 space-y-2">
+      {appliedCoupon ? (
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <div>
+            <span className="font-ui uppercase font-bold text-[#0b0b0c]">
+              {appliedCoupon.code}
+            </span>{' '}
+            {discountAmount > 0 ? (
+              <span className="text-[#2c2c2a] tabular-nums">
+                applied ({formatINR(discountAmount)} off)
+              </span>
+            ) : (
+              <span className="text-[#c7190b] tabular-nums">
+                needs {formatINR(appliedCoupon.minOrderAmount)} min subtotal
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => onApplyCoupon(null)}
+            className="underline underline-offset-4 text-[#c7190b] cursor-pointer"
+          >
+            Remove
+          </button>
+        </div>
+      ) : (
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={couponInput}
+            onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+            placeholder="Coupon code (e.g. DROP10)"
+            maxLength={24}
+            className="flex-1 min-w-0 bg-white border border-[#bdbab0] px-2.5 py-1.5 text-xs uppercase"
+          />
+          <button
+            type="button"
+            disabled={couponBusy}
+            onClick={() => void handleApplyCouponClick()}
+            className="font-ui uppercase text-xs bg-[#0b0b0c] text-white px-3.5 py-1.5 disabled:opacity-50 cursor-pointer"
+          >
+            {couponBusy ? '...' : 'Apply'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
 
   if (mode === 'bag') {
     if (resolvedLines.length === 0) {
@@ -181,11 +275,19 @@ export function BagAndCheckoutView({
           ))}
         </div>
 
+        {couponBox}
+
         <div className="border-t border-[#c4c1b8] pt-4 space-y-2 text-sm tabular-nums">
           <div className="flex justify-between">
             <span>Subtotal</span>
             <span>{formatINR(subtotal)}</span>
           </div>
+          {discountAmount > 0 && appliedCoupon && (
+            <div className="flex justify-between text-[#c7190b]">
+              <span>Coupon ({appliedCoupon.code})</span>
+              <span>−{formatINR(discountAmount)}</span>
+            </div>
+          )}
           <div className="flex justify-between">
             <span>Shipping</span>
             <span>{shippingFee === 0 ? 'Free' : formatINR(shippingFee)}</span>
@@ -211,34 +313,6 @@ export function BagAndCheckoutView({
             className="underline underline-offset-4 hover:text-[#fa291b] cursor-pointer"
           >
             My orders
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  if (!user) {
-    return (
-      <div className="space-y-4">
-        <button
-          type="button"
-          onClick={onBackToBag}
-          className="text-sm underline underline-offset-4 hover:text-[#fa291b] cursor-pointer"
-        >
-          Back to bag
-        </button>
-        <div className="bg-[#eceae4] p-5 border border-[#d4d1c9] space-y-3">
-          <h3 className="font-ui uppercase text-lg">Sign in to complete your order</h3>
-          <p className="text-sm text-[#585855]">
-            Sign in with your Google account so your order receipt, Razorpay verification, and
-            shipment tracking stay linked to you.
-          </p>
-          <button
-            type="button"
-            onClick={() => void onSignIn()}
-            className="w-full font-ui uppercase bg-[#fa291b] hover:bg-[#c7190b] text-white py-3.5 px-6 text-base tracking-wider cursor-pointer"
-          >
-            Sign in with Google
           </button>
         </div>
       </div>
@@ -279,6 +353,7 @@ export function BagAndCheckoutView({
         storeConfig,
         customer: cleanCustomer,
         paymentMethod,
+        couponCode: discountAmount > 0 && appliedCoupon ? appliedCoupon.code : undefined,
         requestId,
       });
 
@@ -291,6 +366,7 @@ export function BagAndCheckoutView({
         orderId: result.orderId,
         orderNumber: result.orderNumber,
         isDemo: result.isDemo,
+        guestOrder: result.guestOrder,
       });
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Unable to place order.');
@@ -308,6 +384,21 @@ export function BagAndCheckoutView({
       >
         Edit bag
       </button>
+
+      {!user && (
+        <div className="bg-[#eceae4] p-3.5 border border-[#d4d1c9] flex items-center justify-between gap-3 text-xs">
+          <span className="text-[#2c2c2a] leading-snug">
+            Checking out as guest with email &amp; mobile.
+          </span>
+          <button
+            type="button"
+            onClick={() => void onSignIn()}
+            className="font-ui uppercase shrink-0 underline underline-offset-4 text-[#0b0b0c] hover:text-[#fa291b] cursor-pointer"
+          >
+            Google sign in
+          </button>
+        </div>
+      )}
 
       {isDemoMode && (
         <div className="bg-[#eceae4] p-3.5 text-xs text-[#2c2c2a] leading-relaxed border border-[#d4d1c9]">
@@ -411,35 +502,23 @@ export function BagAndCheckoutView({
 
       <h3 className="font-ui uppercase text-lg pt-2">Payment</h3>
 
-      <div className="space-y-2.5 text-sm">
-        <label className="flex items-center gap-2.5 cursor-pointer">
-          <input
-            type="radio"
-            name="payment"
-            checked={paymentMethod === 'razorpay'}
-            onChange={() => setPaymentMethod('razorpay')}
-            className="accent-[#0b0b0c]"
-          />
-          <span>UPI or Card via Razorpay {isDemoMode ? '(Simulated)' : ''}</span>
-        </label>
-
-        <label className="flex items-center gap-2.5 cursor-pointer">
-          <input
-            type="radio"
-            name="payment"
-            checked={paymentMethod === 'cod'}
-            onChange={() => setPaymentMethod('cod')}
-            className="accent-[#0b0b0c]"
-          />
-          <span>Cash on delivery (COD)</span>
-        </label>
+      <div className="bg-[#eceae4] border border-[#d4d1c9] px-3.5 py-2.5 text-sm text-[#0b0b0c]">
+        UPI, Cards &amp; Netbanking via Razorpay {isDemoMode ? '(Simulated)' : ''}
       </div>
+
+      {couponBox}
 
       <div className="border-t border-[#c4c1b8] pt-4 space-y-1.5 text-sm tabular-nums">
         <div className="flex justify-between">
           <span>Subtotal</span>
           <span>{formatINR(subtotal)}</span>
         </div>
+        {discountAmount > 0 && appliedCoupon && (
+          <div className="flex justify-between text-[#c7190b]">
+            <span>Coupon ({appliedCoupon.code})</span>
+            <span>−{formatINR(discountAmount)}</span>
+          </div>
+        )}
         <div className="flex justify-between">
           <span>Shipping</span>
           <span>{shippingFee === 0 ? 'Free' : formatINR(shippingFee)}</span>

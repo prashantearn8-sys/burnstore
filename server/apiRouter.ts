@@ -84,24 +84,22 @@ function getSafeBaseUrl(req: Request): string {
   return `${proto}://${host}`;
 }
 
-async function requireUser(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+async function optionalUser(req: AuthenticatedRequest, _res: Response, next: NextFunction) {
   const authHeader = req.headers.authorization;
   if (!authHeader?.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Authentication required.' });
+    next();
     return;
   }
   const token = authHeader.slice(7).trim();
   try {
     const decoded = await adminAuth.verifyIdToken(token);
-    if (!decoded.email_verified) {
-      res.status(403).json({ error: 'Verified email required.' });
-      return;
+    if (decoded.email_verified) {
+      req.authUser = decoded;
     }
-    req.authUser = decoded;
-    next();
   } catch {
-    res.status(401).json({ error: 'Invalid or expired session token.' });
+    // Proceed as guest if token invalid
   }
+  next();
 }
 
 function requireAdminApiToken(req: Request, res: Response, next: NextFunction) {
@@ -140,6 +138,7 @@ export function createApiRouter() {
   const router = express.Router();
 
   router.get('/config/status', (_req, res) => {
+    res.set('Cache-Control', 'public, max-age=15');
     res.json({
       razorpayConfigured: isRazorpayConfigured(),
       storeMode: getStoreMode(),
@@ -147,13 +146,18 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/payments/create-link', requireUser, async (req: AuthenticatedRequest, res) => {
+  router.post('/payments/create-link', optionalUser, async (req: AuthenticatedRequest, res) => {
     const { orderId, orderNumber, total, customer } = req.body || {};
     if (
       typeof orderId !== 'string' ||
+      !isValidDocId(orderId) ||
       typeof orderNumber !== 'string' ||
+      orderNumber.length < 4 ||
+      orderNumber.length > 32 ||
       typeof total !== 'number' ||
+      !Number.isFinite(total) ||
       total <= 0 ||
+      total > 5000000 ||
       !customer?.name ||
       !customer?.phone ||
       !customer?.email
@@ -205,8 +209,12 @@ export function createApiRouter() {
           notify: { sms: false, email: false },
         }),
       });
+      if (rzpRes.status === 429) {
+        res.status(429).json({ error: 'Too many payment requests. Wait a few seconds and retry.' });
+        return;
+      }
       if (!rzpRes.ok) {
-        res.status(502).json({ error: 'Could not create Razorpay payment link. Try COD or retry.' });
+        res.status(502).json({ error: 'Could not create Razorpay payment link. Retry in a moment.' });
         return;
       }
       const data = (await rzpRes.json()) as { id: string; short_url: string };
@@ -221,9 +229,15 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/payments/verify', requireUser, async (req: AuthenticatedRequest, res) => {
+  router.post('/payments/verify', optionalUser, async (req: AuthenticatedRequest, res) => {
     const { linkId, expectedTotal } = req.body || {};
-    if (typeof linkId !== 'string' || !linkId || typeof expectedTotal !== 'number') {
+    if (
+      typeof linkId !== 'string' ||
+      !linkId ||
+      typeof expectedTotal !== 'number' ||
+      !Number.isFinite(expectedTotal) ||
+      expectedTotal <= 0
+    ) {
       res.status(400).json({ error: 'Missing payment link details.' });
       return;
     }
@@ -246,6 +260,10 @@ export function createApiRouter() {
           Authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString('base64')}`,
         },
       });
+      if (rzpRes.status === 429) {
+        res.status(429).json({ error: 'Too many verification requests. Wait a few seconds and retry.' });
+        return;
+      }
       if (!rzpRes.ok) {
         res.status(502).json({ error: 'Could not verify payment link with Razorpay.' });
         return;

@@ -103,6 +103,15 @@ body {
   }
 }
 
+@keyframes drawer-slide-left {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
 @keyframes backdrop-fade {
   0% {
     opacity: 0;
@@ -151,6 +160,10 @@ body {
   animation: drawer-slide 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+.animate-drawer-slide-left {
+  animation: drawer-slide-left 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 .animate-backdrop-fade {
   animation: backdrop-fade 200ms ease-out both;
 }
@@ -188,6 +201,7 @@ body {
   .animate-hero-zoom,
   .animate-card-enter,
   .animate-drawer-slide,
+  .animate-drawer-slide-left,
   .animate-backdrop-fade,
   .animate-toast-pop,
   .animate-bag-bump {

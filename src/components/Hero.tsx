@@ -23,7 +23,7 @@ export function Hero({ onShopDrop }: HeroProps) {
         className="absolute inset-0 -z-10 bg-gradient-to-t from-[#0b0b0c] via-[#0b0b0c]/70 to-transparent md:bg-gradient-to-r md:from-[#0b0b0c]/90 md:via-[#0b0b0c]/55 md:to-transparent"
       />
 
-      <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-5 md:px-[5vw] py-9 sm:py-12 md:py-16">
+      <div className="w-full px-4 sm:px-6 lg:px-10 py-9 sm:py-12 md:py-16">
         <div className="max-w-xl">
 
           <h1 className="animate-hero-rise delay-75 font-display uppercase leading-[0.94] text-[52px] sm:text-[78px] md:text-[96px] lg:text-[116px] tracking-tight">

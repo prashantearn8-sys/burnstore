@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   limit,
@@ -22,6 +23,8 @@ import {
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import type {
   CartItem,
+  Coupon,
+  CouponDiscountType,
   CustomerAddress,
   Order,
   OrderItem,
@@ -34,8 +37,42 @@ import type {
   UserProfile,
 } from '../types/store';
 
+const GUEST_ORDERS_KEY = 'burnguestorders';
+
+export function readGuestOrders(): Order[] {
+  try {
+    const raw = localStorage.getItem(GUEST_ORDERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as Order[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveGuestOrder(order: Order): Order[] {
+  const existing = readGuestOrders().filter((o) => o.id !== order.id);
+  const next = [order, ...existing].slice(0, 25);
+  try {
+    localStorage.setItem(GUEST_ORDERS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore quota errors
+  }
+  return next;
+}
+
+export function updateGuestOrder(orderId: string, patch: Partial<Order>): Order[] {
+  const next = readGuestOrders().map((o) => (o.id === orderId ? { ...o, ...patch } : o));
+  try {
+    localStorage.setItem(GUEST_ORDERS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore quota errors
+  }
+  return next;
+}
+
 async function authFetch<T>(path: string, body?: unknown): Promise<T> {
-  const token = await auth.currentUser?.getIdToken();
+  const token = await auth.currentUser?.getIdToken().catch(() => undefined);
   const headers: Record<string, string> = {};
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -45,23 +82,45 @@ async function authFetch<T>(path: string, body?: unknown): Promise<T> {
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
-  const data = (await res.json()) as T & { error?: string };
-  if (!res.ok) {
-    throw new Error(data.error || 'Request failed.');
+  const raw = await res.text();
+  let data: (T & { error?: string }) | null = null;
+  if (raw) {
+    try {
+      data = JSON.parse(raw) as T & { error?: string };
+    } catch {
+      data = null;
+    }
   }
-  return data;
+  if (!res.ok) {
+    if (res.status === 429 || /rate exceeded|too many requests/i.test(raw)) {
+      throw new Error('Too many requests right now. Please wait a few seconds and try again.');
+    }
+    throw new Error(data?.error || raw.trim() || 'Request failed.');
+  }
+  return (data ?? {}) as T;
 }
 
+let serverStatusPromise: Promise<ServerConfigStatus> | null = null;
+
 export async function fetchServerStatus(): Promise<ServerConfigStatus> {
-  const res = await fetch('/api/config/status');
-  if (!res.ok) {
-    return {
+  if (serverStatusPromise) return serverStatusPromise;
+  serverStatusPromise = fetch('/api/config/status')
+    .then(async (res) => {
+      if (!res.ok) {
+        return {
+          razorpayConfigured: false,
+          storeMode: 'demo' as const,
+          adminApiConfigured: false,
+        };
+      }
+      return (await res.json()) as ServerConfigStatus;
+    })
+    .catch(() => ({
       razorpayConfigured: false,
-      storeMode: 'demo',
+      storeMode: 'demo' as const,
       adminApiConfigured: false,
-    };
-  }
-  return (await res.json()) as ServerConfigStatus;
+    }));
+  return serverStatusPromise;
 }
 
 export function subscribeProducts(
@@ -144,6 +203,53 @@ export function subscribeAllOrders(onData: (orders: Order[]) => void): Unsubscri
   );
 }
 
+export function subscribeCoupons(onData: (coupons: Coupon[]) => void): Unsubscribe {
+  const path = 'coupons';
+  const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((d) => ({ ...(d.data() as Coupon), code: d.id })));
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path),
+  );
+}
+
+export function normalizeCouponCode(raw: string): string {
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);
+}
+
+export function calculateCouponDiscount(subtotal: number, coupon: Coupon | null): number {
+  if (!coupon || !coupon.active || subtotal <= 1 || subtotal < coupon.minOrderAmount) {
+    return 0;
+  }
+  const rawDiscount =
+    coupon.discountType === 'flat'
+      ? Math.round(coupon.discountValue)
+      : Math.round((subtotal * coupon.discountValue) / 100);
+  return Math.max(0, Math.min(subtotal - 1, rawDiscount));
+}
+
+const couponLookupCache = new Map<string, { coupon: Coupon | null; ts: number }>();
+
+export async function lookupCoupon(rawCode: string): Promise<Coupon | null> {
+  const code = normalizeCouponCode(rawCode);
+  if (code.length < 2) return null;
+  const cached = couponLookupCache.get(code);
+  if (cached && Date.now() - cached.ts < 30_000) {
+    return cached.coupon;
+  }
+  try {
+    const snap = await getDoc(doc(db, 'coupons', code));
+    const coupon = snap.exists() ? { ...(snap.data() as Coupon), code: snap.id } : null;
+    couponLookupCache.set(code, { coupon, ts: Date.now() });
+    return coupon;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `coupons/${code}`);
+    return null;
+  }
+}
+
 export async function ensureUserProfile(
   uid: string,
   displayName: string,
@@ -187,15 +293,16 @@ export async function placeOrderCheckout(params: {
   storeConfig: StoreConfig;
   customer: CustomerAddress;
   paymentMethod: PaymentMethod;
+  couponCode?: string;
   requestId: string;
 }): Promise<{
   orderId: string;
   orderNumber: string;
   payUrl: string | null;
   isDemo: boolean;
+  guestOrder?: Order;
 }> {
   const user = auth.currentUser;
-  if (!user) throw new Error('Please sign in with Google to place an order.');
   if (!params.catalogInFirestore || params.bag.length === 0) {
     throw new Error('No live products in bag to check out.');
   }
@@ -206,6 +313,10 @@ export async function placeOrderCheckout(params: {
   const orderItems: OrderItem[] = params.bag.map((line) => {
     const prod = params.products.find((p) => p.id === line.id);
     if (!prod) throw new Error('An item in your bag is no longer available.');
+    const available = prod.variants[line.size] ?? 0;
+    if (available < line.qty) {
+      throw new Error(`Only ${available} left for ${prod.name} (${line.size}).`);
+    }
     return {
       id: prod.id,
       name: prod.name,
@@ -219,16 +330,58 @@ export async function placeOrderCheckout(params: {
   });
 
   const subtotal = orderItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  let appliedCoupon: Coupon | null = null;
+  if (params.couponCode) {
+    const fetched = await lookupCoupon(params.couponCode);
+    if (!fetched || !fetched.active) {
+      throw new Error('This coupon code is invalid or no longer active.');
+    }
+    if (subtotal < fetched.minOrderAmount) {
+      throw new Error(`Coupon ${fetched.code} requires a minimum order of ₹${fetched.minOrderAmount}.`);
+    }
+    appliedCoupon = fetched;
+  }
+
+  const discountAmount = calculateCouponDiscount(subtotal, appliedCoupon);
   const shippingFee = calculateShipping(
     subtotal,
     params.storeConfig.freeShippingThreshold,
     params.storeConfig.shippingFee,
   );
-  const total = subtotal + shippingFee;
+  const total = Math.max(1, subtotal - discountAmount + shippingFee);
 
-  const initialPaymentStatus: PaymentStatus = params.paymentMethod === 'cod' ? 'cod' : 'pending';
-  const initialStatus: OrderStatus =
-    params.paymentMethod === 'cod' ? 'pending_fulfillment' : 'awaiting_payment';
+  const initialPaymentStatus: PaymentStatus = 'pending';
+  const initialStatus: OrderStatus = 'awaiting_payment';
+
+  let payUrl: string | null = null;
+  let isDemo = false;
+  let preCreatedLinkId: string | undefined;
+  let preCreatedPayUrl: string | undefined;
+
+  // For guest Razorpay checkout, create the Razorpay payment link before the immutable Firestore create
+  // because unauthenticated guests cannot updateDoc orders afterward.
+  if (!user && params.paymentMethod === 'razorpay') {
+    const linkResp = await authFetch<{
+      mode: string;
+      verified: boolean;
+      linkId: string;
+      payUrl: string | null;
+    }>('/api/payments/create-link', {
+      orderId,
+      orderNumber,
+      total,
+      customer: params.customer,
+    });
+    preCreatedLinkId = linkResp.linkId;
+    if (linkResp.mode === 'demo' && linkResp.verified) {
+      isDemo = true;
+    } else {
+      payUrl = linkResp.payUrl;
+      preCreatedPayUrl = linkResp.payUrl || '';
+    }
+  }
+
+  const userId = user?.uid || 'guest';
 
   try {
     await runTransaction(db, async (tx) => {
@@ -262,33 +415,40 @@ export async function placeOrderCheckout(params: {
 
       tx.set(doc(db, 'orders', orderId), {
         orderNumber,
-        userId: user.uid,
+        userId,
         requestId: params.requestId,
         items: orderItems,
         subtotal,
+        ...(appliedCoupon && discountAmount > 0
+          ? { couponCode: appliedCoupon.code, discountAmount }
+          : {}),
         shippingFee,
         total,
         paymentMethod: params.paymentMethod,
         paymentStatus: initialPaymentStatus,
         paid: false,
         status: initialStatus,
+        ...(preCreatedLinkId ? { razorpayLinkId: preCreatedLinkId } : {}),
+        ...(preCreatedPayUrl !== undefined ? { razorpayPayUrl: preCreatedPayUrl } : {}),
         customer: params.customer,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     });
 
-    await updateDoc(doc(db, 'users', user.uid), {
-      savedAddress: {
-        name: params.customer.name,
-        phone: params.customer.phone,
-        address: params.customer.address,
-        city: params.customer.city,
-        state: params.customer.state,
-        pincode: params.customer.pincode,
-      },
-      updatedAt: serverTimestamp(),
-    }).catch(() => undefined);
+    if (user) {
+      await updateDoc(doc(db, 'users', user.uid), {
+        savedAddress: {
+          name: params.customer.name,
+          phone: params.customer.phone,
+          address: params.customer.address,
+          city: params.customer.city,
+          state: params.customer.state,
+          pincode: params.customer.pincode,
+        },
+        updatedAt: serverTimestamp(),
+      }).catch(() => undefined);
+    }
   } catch (error) {
     if (error instanceof Error && !error.message.includes('Missing or insufficient permissions')) {
       throw error;
@@ -296,10 +456,7 @@ export async function placeOrderCheckout(params: {
     handleFirestoreError(error, OperationType.WRITE, `orders/${orderId}`);
   }
 
-  let payUrl: string | null = null;
-  let isDemo = false;
-
-  if (params.paymentMethod === 'razorpay') {
+  if (user && params.paymentMethod === 'razorpay') {
     const linkResp = await authFetch<{
       mode: string;
       verified: boolean;
@@ -330,37 +487,89 @@ export async function placeOrderCheckout(params: {
     }
   }
 
-  return { orderId, orderNumber, payUrl, isDemo };
+  let guestOrder: Order | undefined;
+  if (!user) {
+    guestOrder = {
+      id: orderId,
+      orderNumber,
+      userId: 'guest',
+      requestId: params.requestId,
+      items: orderItems,
+      subtotal,
+      ...(appliedCoupon && discountAmount > 0
+        ? { couponCode: appliedCoupon.code, discountAmount }
+        : {}),
+      shippingFee,
+      total,
+      paymentMethod: params.paymentMethod,
+      paymentStatus: isDemo ? 'paid' : initialPaymentStatus,
+      paid: isDemo,
+      status: isDemo ? 'pending_fulfillment' : initialStatus,
+      ...(preCreatedLinkId ? { razorpayLinkId: preCreatedLinkId } : {}),
+      ...(preCreatedPayUrl ? { razorpayPayUrl: preCreatedPayUrl } : {}),
+      customer: params.customer,
+      createdAt: new Date().toISOString(),
+    };
+    saveGuestOrder(guestOrder);
+  }
+
+  return { orderId, orderNumber, payUrl, isDemo, guestOrder };
 }
+
+const verifyInflight = new Map<string, Promise<OrderStatus>>();
 
 export async function verifyOrderPayment(order: Order): Promise<OrderStatus> {
   if (order.status !== 'awaiting_payment') return order.status;
   if (!order.razorpayLinkId) throw new Error('Payment link is missing for this order.');
 
-  const resp = await authFetch<{ verified: boolean; razorpayStatus: string }>(
-    '/api/payments/verify',
-    {
-      linkId: order.razorpayLinkId,
-      expectedTotal: order.total,
-    },
-  );
+  const existing = verifyInflight.get(order.id);
+  if (existing) return existing;
+
+  const task = (async (): Promise<OrderStatus> => {
+    const resp = await authFetch<{ verified: boolean; razorpayStatus: string }>(
+      '/api/payments/verify',
+      {
+        linkId: order.razorpayLinkId,
+        expectedTotal: order.total,
+      },
+    );
 
   if (resp.verified) {
-    await updateDoc(doc(db, 'orders', order.id), {
-      status: 'pending_fulfillment',
-      paymentStatus: 'paid',
-      paid: true,
-      updatedAt: serverTimestamp(),
-    });
+    if (auth.currentUser) {
+      await updateDoc(doc(db, 'orders', order.id), {
+        status: 'pending_fulfillment',
+        paymentStatus: 'paid',
+        paid: true,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    if (order.userId === 'guest') {
+      updateGuestOrder(order.id, {
+        status: 'pending_fulfillment',
+        paymentStatus: 'paid',
+        paid: true,
+      });
+    }
     return 'pending_fulfillment';
   }
 
   if (resp.razorpayStatus === 'expired' || resp.razorpayStatus === 'cancelled') {
-    await cancelOrderAndRestoreStock(order);
+    if (auth.currentUser) {
+      await cancelOrderAndRestoreStock(order);
+    }
+    if (order.userId === 'guest') {
+      updateGuestOrder(order.id, { status: 'cancelled' });
+    }
     return 'cancelled';
   }
 
   return 'awaiting_payment';
+  })().finally(() => {
+    verifyInflight.delete(order.id);
+  });
+
+  verifyInflight.set(order.id, task);
+  return task;
 }
 
 export async function cancelOrderAndRestoreStock(order: Order): Promise<void> {
@@ -444,10 +653,14 @@ export async function adminSaveProduct(
   isNew: boolean,
 ): Promise<void> {
   const ref = doc(db, 'products', product.id);
+  const hasDiscount =
+    typeof product.originalPrice === 'number' && product.originalPrice > product.price;
   try {
     if (isNew) {
+      const { originalPrice: _ignoredOriginalPrice, ...baseProduct } = product;
       await setDoc(ref, {
-        ...product,
+        ...baseProduct,
+        ...(hasDiscount ? { originalPrice: product.originalPrice } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -455,6 +668,7 @@ export async function adminSaveProduct(
       await updateDoc(ref, {
         name: product.name,
         price: product.price,
+        originalPrice: hasDiscount ? product.originalPrice : deleteField(),
         category: product.category,
         color: product.color || '',
         description: product.description,
@@ -476,12 +690,47 @@ export async function adminSaveProduct(
 }
 
 export const FIRESTORE_IMG_PREFIX = 'firestore-img:';
+const IMG_CACHE_STORAGE_KEY = 'burnimgcache';
+const MAX_LOCAL_IMAGE_ENTRIES = 16;
 const productImageCache = new Map<string, string>();
 const productImageInflight = new Map<string, Promise<string>>();
+
+function hydrateImageCache() {
+  if (productImageCache.size > 0) return;
+  try {
+    const raw = localStorage.getItem(IMG_CACHE_STORAGE_KEY);
+    if (!raw) return;
+    const entries = JSON.parse(raw) as Array<[string, string]>;
+    if (Array.isArray(entries)) {
+      for (const [id, dataUrl] of entries) {
+        if (typeof id === 'string' && typeof dataUrl === 'string') {
+          productImageCache.set(id, dataUrl);
+        }
+      }
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+}
+
+function persistImageCacheEntry(imageId: string, dataUrl: string) {
+  productImageCache.set(imageId, dataUrl);
+  try {
+    const entries = Array.from(productImageCache.entries()).slice(-MAX_LOCAL_IMAGE_ENTRIES);
+    localStorage.setItem(IMG_CACHE_STORAGE_KEY, JSON.stringify(entries));
+  } catch {
+    try {
+      localStorage.removeItem(IMG_CACHE_STORAGE_KEY);
+    } catch {
+      // Ignore storage cleanup errors
+    }
+  }
+}
 
 export function getCachedProductImage(src: string): string | null {
   if (!src) return null;
   if (!src.startsWith(FIRESTORE_IMG_PREFIX)) return src;
+  hydrateImageCache();
   const imageId = src.slice(FIRESTORE_IMG_PREFIX.length);
   return productImageCache.get(imageId) ?? null;
 }
@@ -489,6 +738,7 @@ export function getCachedProductImage(src: string): string | null {
 export async function resolveProductImageUrl(src: string): Promise<string> {
   if (!src) return '';
   if (!src.startsWith(FIRESTORE_IMG_PREFIX)) return src;
+  hydrateImageCache();
   const imageId = src.slice(FIRESTORE_IMG_PREFIX.length);
   const cached = productImageCache.get(imageId);
   if (cached) return cached;
@@ -500,7 +750,7 @@ export async function resolveProductImageUrl(src: string): Promise<string> {
     .then((snap) => {
       if (!snap.exists()) return '';
       const dataUrl = (snap.data() as { dataUrl?: string }).dataUrl || '';
-      if (dataUrl) productImageCache.set(imageId, dataUrl);
+      if (dataUrl) persistImageCacheEntry(imageId, dataUrl);
       return dataUrl;
     })
     .catch((error) => {
@@ -523,7 +773,7 @@ export async function adminUploadProductImage(dataUrl: string): Promise<string> 
       dataUrl,
       createdAt: serverTimestamp(),
     });
-    productImageCache.set(imageId, dataUrl);
+    persistImageCacheEntry(imageId, dataUrl);
     return `${FIRESTORE_IMG_PREFIX}${imageId}`;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `productImages/${imageId}`);
@@ -535,6 +785,12 @@ export async function adminDeleteProductImage(imageUrl: string): Promise<void> {
   if (!imageUrl.startsWith(FIRESTORE_IMG_PREFIX)) return;
   const imageId = imageUrl.slice(FIRESTORE_IMG_PREFIX.length);
   productImageCache.delete(imageId);
+  try {
+    const entries = Array.from(productImageCache.entries()).slice(-MAX_LOCAL_IMAGE_ENTRIES);
+    localStorage.setItem(IMG_CACHE_STORAGE_KEY, JSON.stringify(entries));
+  } catch {
+    // Ignore storage write errors
+  }
   await deleteDoc(doc(db, 'productImages', imageId)).catch(() => undefined);
 }
 
@@ -561,5 +817,46 @@ export async function adminSaveStoreConfig(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'storeConfig/drop');
+  }
+}
+
+export async function adminCreateCoupon(input: {
+  code: string;
+  discountType: CouponDiscountType;
+  discountValue: number;
+  minOrderAmount: number;
+}): Promise<void> {
+  const code = normalizeCouponCode(input.code);
+  try {
+    await setDoc(doc(db, 'coupons', code), {
+      code,
+      discountType: input.discountType,
+      discountValue: input.discountValue,
+      minOrderAmount: input.minOrderAmount,
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `coupons/${code}`);
+  }
+}
+
+export async function adminToggleCoupon(coupon: Coupon): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'coupons', coupon.code), {
+      active: !coupon.active,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `coupons/${coupon.code}`);
+  }
+}
+
+export async function adminDeleteCoupon(code: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'coupons', code));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `coupons/${code}`);
   }
 }

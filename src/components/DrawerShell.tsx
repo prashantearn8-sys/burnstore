@@ -2,13 +2,13 @@ import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { ATTACHED_ASSETS, formatINR } from '../data/defaultCatalog';
-import { ProductDetailView } from './drawers/ProductDetailView';
 import { BagAndCheckoutView } from './drawers/BagAndCheckoutView';
 import { OrdersView } from './drawers/OrdersView';
 import { AdminConsoleView } from './drawers/AdminConsoleView';
 import { ProductImage } from './ProductImage';
 import type {
   CartItem,
+  Coupon,
   DrawerScreen,
   Order,
   Product,
@@ -33,12 +33,18 @@ interface DrawerShellProps {
   userProfile: UserProfile | null;
   userOrders: Order[];
   allOrders: Order[];
+  coupons: Coupon[];
+  appliedCoupon: Coupon | null;
+  onApplyCoupon: (coupon: Coupon | null) => void;
   onToggleWishlist: (id: string) => void;
-  onAddToBag: (productId: string, size: string) => void;
   onUpdateQty: (index: number, delta: number) => void;
   onRemoveItem: (index: number) => void;
   onClearBag: () => void;
   onSelectCategory: (cat: 'All' | Product['category']) => void;
+  onOpenProduct: (productId: string) => void;
+  onOpenContact: () => void;
+  onNavigate: (path: string) => void;
+  onGuestOrderPlaced: (order: Order) => void;
   onSignIn: () => Promise<void>;
   onSignOut: () => Promise<void>;
   onNotify: (msg: string) => void;
@@ -60,12 +66,18 @@ export function DrawerShell({
   userProfile,
   userOrders,
   allOrders,
+  coupons,
+  appliedCoupon,
+  onApplyCoupon,
   onToggleWishlist,
-  onAddToBag,
   onUpdateQty,
   onRemoveItem,
   onClearBag,
   onSelectCategory,
+  onOpenProduct,
+  onOpenContact,
+  onNavigate,
+  onGuestOrderPlaced,
   onSignIn,
   onSignOut,
   onNotify,
@@ -84,10 +96,7 @@ export function DrawerShell({
   if (!screen) return null;
 
   let title = '';
-  if (screen.type === 'product') {
-    title = products.find((p) => p.id === screen.productId)?.category || 'Product';
-  }
-  else if (screen.type === 'search') title = 'Search';
+  if (screen.type === 'search') title = 'Search';
   else if (screen.type === 'wishlist') title = 'Wishlist';
   else if (screen.type === 'bag') title = 'Your bag';
   else if (screen.type === 'checkout') title = 'Checkout';
@@ -114,9 +123,13 @@ export function DrawerShell({
     .map((id) => products.find((p) => p.id === id))
     .filter((p): p is Product => Boolean(p));
 
+  const isLeftDrawer = screen.type === 'menu';
+
   return (
     <div
-      className="animate-backdrop-fade fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[2px]"
+      className={`animate-backdrop-fade fixed inset-0 z-50 flex ${
+        isLeftDrawer ? 'justify-start' : 'justify-end'
+      } bg-black/60 backdrop-blur-[2px]`}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -125,8 +138,10 @@ export function DrawerShell({
         role="dialog"
         aria-modal="true"
         aria-labelledby="drawer-title"
-        className={`animate-drawer-slide h-full bg-[#f7f6f2] text-[#0b0b0c] overflow-y-auto shadow-2xl w-full ${
-          screen.type === 'admin' ? 'max-w-[560px]' : 'max-w-[480px]'
+        className={`${
+          isLeftDrawer ? 'animate-drawer-slide-left' : 'animate-drawer-slide'
+        } h-full bg-[#f7f6f2] text-[#0b0b0c] overflow-y-auto shadow-2xl w-full ${
+          screen.type === 'admin' ? 'max-w-[560px]' : isLeftDrawer ? 'max-w-[360px]' : 'max-w-[480px]'
         }`}
       >
         <div className="sticky top-0 z-10 bg-[#f7f6f2] px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[#cccac2] flex items-center justify-between">
@@ -144,20 +159,6 @@ export function DrawerShell({
         </div>
 
         <div className="p-4 sm:p-6">
-          {screen.type === 'product' &&
-            (() => {
-              const prod = products.find((p) => p.id === screen.productId);
-              if (!prod) return <p className="text-sm text-[#585855]">Product not found.</p>;
-              return (
-                <ProductDetailView
-                  product={prod}
-                  isSaved={wishlist.includes(prod.id)}
-                  onToggleWishlist={onToggleWishlist}
-                  onAddToBag={onAddToBag}
-                />
-              );
-            })()}
-
           {screen.type === 'search' && (
             <div className="space-y-4">
               <input
@@ -177,7 +178,7 @@ export function DrawerShell({
                     <button
                       key={p.id}
                       type="button"
-                      onClick={() => onChangeScreen({ type: 'product', productId: p.id })}
+                      onClick={() => onOpenProduct(p.id)}
                       className="w-full py-3.5 flex items-center gap-3.5 text-left hover:bg-[#eceae4]/60 transition-colors cursor-pointer"
                     >
                       <ProductImage
@@ -187,7 +188,14 @@ export function DrawerShell({
                       />
                       <div className="min-w-0">
                         <div className="font-ui uppercase text-base truncate">{p.name}</div>
-                        <div className="text-sm font-bold tabular-nums">{formatINR(p.price)}</div>
+                        <div className="flex items-baseline gap-1.5 text-sm tabular-nums">
+                          <span className="font-bold">{formatINR(p.price)}</span>
+                          {typeof p.originalPrice === 'number' && p.originalPrice > p.price && (
+                            <span className="text-xs text-[#585855] line-through">
+                              {formatINR(p.originalPrice)}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </button>
                   ))}
@@ -219,7 +227,7 @@ export function DrawerShell({
                   <div key={p.id} className="py-3.5 flex items-center gap-3.5">
                     <button
                       type="button"
-                      onClick={() => onChangeScreen({ type: 'product', productId: p.id })}
+                      onClick={() => onOpenProduct(p.id)}
                       className="flex-1 flex items-center gap-3.5 text-left min-w-0 cursor-pointer"
                     >
                       <ProductImage
@@ -229,7 +237,14 @@ export function DrawerShell({
                       />
                       <div className="min-w-0">
                         <div className="font-ui uppercase text-base truncate">{p.name}</div>
-                        <div className="text-sm font-bold tabular-nums">{formatINR(p.price)}</div>
+                        <div className="flex items-baseline gap-1.5 text-sm tabular-nums">
+                          <span className="font-bold">{formatINR(p.price)}</span>
+                          {typeof p.originalPrice === 'number' && p.originalPrice > p.price && (
+                            <span className="text-xs text-[#585855] line-through">
+                              {formatINR(p.originalPrice)}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </button>
                     <button
@@ -255,6 +270,8 @@ export function DrawerShell({
               serverStatus={serverStatus}
               user={user}
               userProfile={userProfile}
+              appliedCoupon={appliedCoupon}
+              onApplyCoupon={onApplyCoupon}
               onUpdateQty={onUpdateQty}
               onRemoveItem={onRemoveItem}
               onGoCheckout={() => onChangeScreen({ type: 'checkout' })}
@@ -266,6 +283,9 @@ export function DrawerShell({
               onOpenOrders={() => onChangeScreen({ type: 'orders' })}
               onSignIn={onSignIn}
               onCheckoutSuccess={(result) => {
+                if (result.guestOrder) {
+                  onGuestOrderPlaced(result.guestOrder);
+                }
                 onClearBag();
                 onChangeScreen({
                   type: 'success',
@@ -358,8 +378,8 @@ export function DrawerShell({
               <div>
                 <h3 className="font-ui uppercase text-lg text-[#0b0b0c] mb-1">India delivery</h3>
                 <p>
-                  Standard shipping is ₹69, or free when you spend ₹999 or more. Cash on Delivery
-                  and UPI/Card via Razorpay are supported across Indian PIN codes.
+                  Standard shipping is ₹69, or free when you spend ₹999 or more. Prepaid UPI, Cards,
+                  and Netbanking via Razorpay are supported across Indian PIN codes.
                 </p>
               </div>
               <div>
@@ -448,6 +468,7 @@ export function DrawerShell({
               products={products}
               categories={categories}
               orders={allOrders}
+              coupons={coupons}
               storeConfig={storeConfig}
               onNotify={onNotify}
             />
@@ -475,6 +496,17 @@ export function DrawerShell({
               >
                 Our Story
               </button>
+              <a
+                href="/contact"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onClose();
+                  onOpenContact();
+                }}
+                className="block w-full text-left font-ui uppercase text-2xl hover:text-[#fa291b] cursor-pointer"
+              >
+                Contact
+              </a>
               <button
                 type="button"
                 onClick={() => onChangeScreen({ type: 'orders' })}
@@ -491,6 +523,52 @@ export function DrawerShell({
                   Manage store
                 </button>
               )}
+              <div className="pt-4 mt-4 border-t border-[#d4d1c9] space-y-2 text-xs text-[#585855]">
+                <a
+                  href="/privacy-policy"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onClose();
+                    onNavigate('/privacy-policy');
+                  }}
+                  className="block hover:text-[#0b0b0c]"
+                >
+                  Privacy Policy
+                </a>
+                <a
+                  href="/terms"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onClose();
+                    onNavigate('/terms');
+                  }}
+                  className="block hover:text-[#0b0b0c]"
+                >
+                  Terms &amp; Conditions
+                </a>
+                <a
+                  href="/shipping-policy"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onClose();
+                    onNavigate('/shipping-policy');
+                  }}
+                  className="block hover:text-[#0b0b0c]"
+                >
+                  Shipping Policy
+                </a>
+                <a
+                  href="/refund-policy"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onClose();
+                    onNavigate('/refund-policy');
+                  }}
+                  className="block hover:text-[#0b0b0c]"
+                >
+                  Refund Policy
+                </a>
+              </div>
             </div>
           )}
         </div>

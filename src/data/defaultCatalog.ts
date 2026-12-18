@@ -55,3 +55,34 @@ export function getTotalStock(product: Product): number {
 export function formatINR(amount: number): string {
   return `₹${amount.toLocaleString('en-IN')}`;
 }
+
+export function slugifyProductName(name: string): string {
+  return name
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export function getProductSlug(product: Product, allProducts: Product[]): string {
+  const base = slugifyProductName(product.name) || product.id;
+  const duplicates = allProducts.filter(
+    (p) => (slugifyProductName(p.name) || p.id) === base,
+  );
+  if (duplicates.length > 1) {
+    return `${base}-${product.id.slice(-4).toLowerCase()}`;
+  }
+  return base;
+}
+
+export function findProductBySlugOrId(
+  products: Product[],
+  slugOrId: string,
+): Product | undefined {
+  const target = slugOrId.toLowerCase().trim();
+  return (
+    products.find((p) => p.id === slugOrId) ||
+    products.find((p) => getProductSlug(p, products) === target) ||
+    products.find((p) => slugifyProductName(p.name) === target)
+  );
+}
