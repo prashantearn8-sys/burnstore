@@ -211,7 +211,7 @@ export async function placeOrderCheckout(params: {
       name: prod.name,
       qikinkSku: prod.qikinkSkus?.[line.size] || '',
       size: line.size,
-      color: prod.color,
+      color: prod.color || '',
       quantity: line.qty,
       price: prod.price,
       imageUrl: prod.imageUrl,
@@ -456,12 +456,15 @@ export async function adminSaveProduct(
         name: product.name,
         price: product.price,
         category: product.category,
-        color: product.color,
+        color: product.color || '',
         description: product.description,
         imageUrl: product.imageUrl,
+        ...(product.imageUrls && product.imageUrls.length > 0
+          ? { imageUrls: product.imageUrls }
+          : {}),
         variants: product.variants,
         qikinkSkus: product.qikinkSkus,
-        dropLabel: product.dropLabel,
+        ...(product.dropLabel !== undefined ? { dropLabel: product.dropLabel } : {}),
         active: product.active,
         sortOrder: product.sortOrder,
         updatedAt: serverTimestamp(),
@@ -472,9 +475,77 @@ export async function adminSaveProduct(
   }
 }
 
-export async function adminDeleteProduct(productId: string): Promise<void> {
+export const FIRESTORE_IMG_PREFIX = 'firestore-img:';
+const productImageCache = new Map<string, string>();
+const productImageInflight = new Map<string, Promise<string>>();
+
+export function getCachedProductImage(src: string): string | null {
+  if (!src) return null;
+  if (!src.startsWith(FIRESTORE_IMG_PREFIX)) return src;
+  const imageId = src.slice(FIRESTORE_IMG_PREFIX.length);
+  return productImageCache.get(imageId) ?? null;
+}
+
+export async function resolveProductImageUrl(src: string): Promise<string> {
+  if (!src) return '';
+  if (!src.startsWith(FIRESTORE_IMG_PREFIX)) return src;
+  const imageId = src.slice(FIRESTORE_IMG_PREFIX.length);
+  const cached = productImageCache.get(imageId);
+  if (cached) return cached;
+
+  const existingPromise = productImageInflight.get(imageId);
+  if (existingPromise) return existingPromise;
+
+  const pending = getDoc(doc(db, 'productImages', imageId))
+    .then((snap) => {
+      if (!snap.exists()) return '';
+      const dataUrl = (snap.data() as { dataUrl?: string }).dataUrl || '';
+      if (dataUrl) productImageCache.set(imageId, dataUrl);
+      return dataUrl;
+    })
+    .catch((error) => {
+      handleFirestoreError(error, OperationType.GET, `productImages/${imageId}`);
+      return '';
+    })
+    .finally(() => {
+      productImageInflight.delete(imageId);
+    });
+
+  productImageInflight.set(imageId, pending);
+  return pending;
+}
+
+export async function adminUploadProductImage(dataUrl: string): Promise<string> {
+  const imageId = `img_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  try {
+    await setDoc(doc(db, 'productImages', imageId), {
+      id: imageId,
+      dataUrl,
+      createdAt: serverTimestamp(),
+    });
+    productImageCache.set(imageId, dataUrl);
+    return `${FIRESTORE_IMG_PREFIX}${imageId}`;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `productImages/${imageId}`);
+    throw error;
+  }
+}
+
+export async function adminDeleteProductImage(imageUrl: string): Promise<void> {
+  if (!imageUrl.startsWith(FIRESTORE_IMG_PREFIX)) return;
+  const imageId = imageUrl.slice(FIRESTORE_IMG_PREFIX.length);
+  productImageCache.delete(imageId);
+  await deleteDoc(doc(db, 'productImages', imageId)).catch(() => undefined);
+}
+
+export async function adminDeleteProduct(
+  productId: string,
+  imageUrls?: string | string[],
+): Promise<void> {
   try {
     await deleteDoc(doc(db, 'products', productId));
+    const list = Array.isArray(imageUrls) ? imageUrls : imageUrls ? [imageUrls] : [];
+    await Promise.all(list.map((url) => adminDeleteProductImage(url)));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `products/${productId}`);
   }

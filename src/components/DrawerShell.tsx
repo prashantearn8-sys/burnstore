@@ -6,6 +6,7 @@ import { ProductDetailView } from './drawers/ProductDetailView';
 import { BagAndCheckoutView } from './drawers/BagAndCheckoutView';
 import { OrdersView } from './drawers/OrdersView';
 import { AdminConsoleView } from './drawers/AdminConsoleView';
+import { ProductImage } from './ProductImage';
 import type {
   CartItem,
   DrawerScreen,
@@ -83,7 +84,9 @@ export function DrawerShell({
   if (!screen) return null;
 
   let title = '';
-  if (screen.type === 'product') title = storeConfig.dropTitle;
+  if (screen.type === 'product') {
+    title = products.find((p) => p.id === screen.productId)?.category || 'Product';
+  }
   else if (screen.type === 'search') title = 'Search';
   else if (screen.type === 'wishlist') title = 'Wishlist';
   else if (screen.type === 'bag') title = 'Your bag';
@@ -177,10 +180,9 @@ export function DrawerShell({
                       onClick={() => onChangeScreen({ type: 'product', productId: p.id })}
                       className="w-full py-3.5 flex items-center gap-3.5 text-left hover:bg-[#eceae4]/60 transition-colors cursor-pointer"
                     >
-                      <img
+                      <ProductImage
                         src={p.imageUrl}
                         alt={p.name}
-                        referrerPolicy="no-referrer"
                         className="w-16 h-16 object-cover bg-[#cfcdc7] shrink-0"
                       />
                       <div className="min-w-0">
@@ -220,10 +222,9 @@ export function DrawerShell({
                       onClick={() => onChangeScreen({ type: 'product', productId: p.id })}
                       className="flex-1 flex items-center gap-3.5 text-left min-w-0 cursor-pointer"
                     >
-                      <img
+                      <ProductImage
                         src={p.imageUrl}
                         alt={p.name}
-                        referrerPolicy="no-referrer"
                         className="w-16 h-16 object-cover bg-[#cfcdc7] shrink-0"
                       />
                       <div className="min-w-0">

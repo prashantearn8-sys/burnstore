@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
 import { calculateShipping, formatINR } from '../../data/defaultCatalog';
 import { placeOrderCheckout } from '../../lib/storeService';
+import { ProductImage } from '../ProductImage';
 import type {
   CartItem,
   CustomerAddress,
@@ -124,10 +125,9 @@ export function BagAndCheckoutView({
         <div className="divide-y divide-[#d4d1c9]">
           {resolvedLines.map(({ line, index, product, maxStock }) => (
             <div key={`${line.id}-${line.size}`} className="py-4 flex gap-3.5 items-start">
-              <img
+              <ProductImage
                 src={product.imageUrl}
                 alt={product.name}
-                referrerPolicy="no-referrer"
                 className="w-20 h-20 object-cover bg-[#cfcdc7] shrink-0"
               />
               <div className="flex-1 min-w-0">

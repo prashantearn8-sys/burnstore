@@ -2,11 +2,10 @@ import { ShoppingBag } from 'lucide-react';
 import { ATTACHED_ASSETS } from '../data/defaultCatalog';
 
 interface HeroProps {
-  dropTitle: string;
   onShopDrop: () => void;
 }
 
-export function Hero({ dropTitle, onShopDrop }: HeroProps) {
+export function Hero({ onShopDrop }: HeroProps) {
   return (
     <section
       id="top"
@@ -26,11 +25,6 @@ export function Hero({ dropTitle, onShopDrop }: HeroProps) {
 
       <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-5 md:px-[5vw] py-9 sm:py-12 md:py-16">
         <div className="max-w-xl">
-          <div className="animate-hero-rise font-ui uppercase text-xs sm:text-sm tracking-[0.16em] text-white/90 flex items-center gap-3 mb-3 sm:mb-4">
-            <span>{dropTitle}</span>
-            <span className="w-8 h-[2px] bg-[#fa291b]" aria-hidden="true" />
-            <span>Now live</span>
-          </div>
 
           <h1 className="animate-hero-rise delay-75 font-display uppercase leading-[0.94] text-[52px] sm:text-[78px] md:text-[96px] lg:text-[116px] tracking-tight">
             <span className="block hero-grit-text w-fit pr-2">Wear the</span>

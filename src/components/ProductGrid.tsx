@@ -1,6 +1,7 @@
 import { Heart, Plus } from 'lucide-react';
 import { formatINR, getTotalStock } from '../data/defaultCatalog';
 import type { Product } from '../types/store';
+import { ProductImage } from './ProductImage';
 
 interface ProductGridProps {
   products: Product[];
@@ -140,10 +141,9 @@ export function ProductGrid({
                     onClick={() => onOpenProduct(product.id)}
                     className="w-full h-full block text-left cursor-pointer"
                   >
-                    <img
+                    <ProductImage
                       src={product.imageUrl}
-                      alt={`${product.color} ${product.name}`}
-                      referrerPolicy="no-referrer"
+                      alt={product.color ? `${product.color} ${product.name}` : product.name}
                       className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.05]"
                     />
                   </button>
@@ -199,7 +199,7 @@ export function ProductGrid({
                         ? 'Out of stock'
                         : isLowStock
                           ? `Only ${totalStock} left`
-                          : product.color}
+                          : product.color || ''}
                     </span>
                   </div>
                 </button>

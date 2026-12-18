@@ -70,25 +70,33 @@ service cloud.firestore {
 
     function isValidProduct(data) {
       return data.keys().hasAll([
-          'id', 'name', 'price', 'category', 'color', 'description',
-          'imageUrl', 'variants', 'qikinkSkus', 'dropLabel', 'active',
+          'id', 'name', 'price', 'category', 'description',
+          'imageUrl', 'variants', 'qikinkSkus', 'active',
           'sortOrder', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'id', 'name', 'price', 'category', 'color', 'description',
-          'imageUrl', 'variants', 'qikinkSkus', 'dropLabel', 'active',
+          'imageUrl', 'imageUrls', 'variants', 'qikinkSkus', 'dropLabel', 'active',
           'sortOrder', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 64 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
-        && data.name is string && data.name.size() >= 2 && data.name.size() <= 90
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 90
         && data.price is number && data.price > 0 && data.price <= 1000000
-        && data.category is string && data.category.size() >= 2 && data.category.size() <= 40
-        && data.color is string && data.color.size() >= 1 && data.color.size() <= 40
-        && data.description is string && data.description.size() >= 4 && data.description.size() <= 500
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 40
+        && (!('color' in data) || (data.color is string && data.color.size() <= 40))
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 1000
         && data.imageUrl is string && data.imageUrl.size() >= 4 && data.imageUrl.size() <= 300
+        && (!('imageUrls' in data) || (
+          data.imageUrls is list
+          && data.imageUrls.size() >= 1
+          && data.imageUrls.size() <= 8
+          && data.imageUrls[0] is string
+          && data.imageUrls[0].size() >= 4
+          && data.imageUrls[0].size() <= 300
+        ))
         && isValidVariantsMap(data.variants)
         && isValidQikinkSkusMap(data.qikinkSkus)
-        && data.dropLabel is string && data.dropLabel.size() >= 2 && data.dropLabel.size() <= 40
+        && (!('dropLabel' in data) || (data.dropLabel is string && data.dropLabel.size() <= 40))
         && data.active is bool
         && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000
         && data.createdAt is timestamp
@@ -171,13 +179,13 @@ service cloud.firestore {
 
     function isValidOrderItem(item) {
       return item is map
-        && item.keys().hasAll(['id', 'name', 'qikinkSku', 'size', 'color', 'quantity', 'price', 'imageUrl'])
+        && item.keys().hasAll(['id', 'name', 'qikinkSku', 'size', 'quantity', 'price', 'imageUrl'])
         && item.keys().hasOnly(['id', 'name', 'qikinkSku', 'size', 'color', 'quantity', 'price', 'imageUrl'])
         && item.id is string && item.id.size() >= 1 && item.id.size() <= 64
         && item.name is string && item.name.size() >= 2 && item.name.size() <= 90
         && item.qikinkSku is string && item.qikinkSku.size() <= 64
         && item.size is string && item.size.size() >= 1 && item.size.size() <= 20
-        && item.color is string && item.color.size() >= 1 && item.color.size() <= 40
+        && (!('color' in item) || (item.color is string && item.color.size() <= 40))
         && item.quantity is int && item.quantity >= 1 && item.quantity <= 10
         && item.price is number && item.price > 0 && item.price <= 1000000
         && item.imageUrl is string && item.imageUrl.size() >= 4 && item.imageUrl.size() <= 300;
@@ -231,6 +239,17 @@ service cloud.firestore {
         && data.keys().hasOnly(['uid', 'email', 'createdAt'])
         && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    function isValidProductImage(data) {
+      return data.keys().hasAll(['id', 'dataUrl', 'createdAt'])
+        && data.keys().hasOnly(['id', 'dataUrl', 'createdAt'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 64 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.dataUrl is string
+        && data.dataUrl.size() >= 30
+        && data.dataUrl.size() <= 250000
+        && data.dataUrl.matches('^data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$')
         && data.createdAt is timestamp;
     }
 
@@ -300,6 +319,18 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (isAdmin() || isCustomerOrderUpdate());
       allow delete: if false;
+    }
+
+    match /productImages/{imageId} {
+      allow get: if isValidId(imageId);
+      allow list: if false;
+      allow create: if isAdmin()
+        && isValidId(imageId)
+        && isValidProductImage(incoming())
+        && incoming().id == imageId
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(imageId);
     }
 
     match /admins/{userId} {

@@ -8,12 +8,13 @@ export interface Product {
   name: string;
   price: number;
   category: ProductCategory;
-  color: string;
+  color?: string;
   description: string;
   imageUrl: string;
+  imageUrls?: string[];
   variants: Record<string, number>;
   qikinkSkus: Record<string, string>;
-  dropLabel: string;
+  dropLabel?: string;
   active: boolean;
   sortOrder: number;
   createdAt?: unknown;
@@ -58,7 +59,7 @@ export interface OrderItem {
   name: string;
   qikinkSku: string;
   size: string;
-  color: string;
+  color?: string;
   quantity: number;
   price: number;
   imageUrl: string;

@@ -3,6 +3,7 @@ import type { User } from 'firebase/auth';
 import { ORDER_STATUS_LABELS, formatINR } from '../../data/defaultCatalog';
 import { cancelOrderAndRestoreStock, verifyOrderPayment } from '../../lib/storeService';
 import type { Order } from '../../types/store';
+import { ProductImage } from '../ProductImage';
 
 interface OrdersViewProps {
   user: User | null;
@@ -83,16 +84,15 @@ export function OrdersView({
           <div className="space-y-2">
             {order.items.map((item, idx) => (
               <div key={`${item.id}-${item.size}-${idx}`} className="flex items-center gap-3">
-                <img
+                <ProductImage
                   src={item.imageUrl}
                   alt={item.name}
-                  referrerPolicy="no-referrer"
                   className="w-12 h-12 object-cover bg-[#cfcdc7] shrink-0"
                 />
                 <div className="min-w-0 text-sm">
                   <div className="font-ui uppercase truncate">{item.name}</div>
                   <div className="text-xs text-[#585855] tabular-nums">
-                    {item.color} · {item.size} × {item.quantity}
+                    {[item.color, `${item.size} × ${item.quantity}`].filter(Boolean).join(' · ')}
                   </div>
                 </div>
               </div>

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Heart, ShoppingBag } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Heart, ShoppingBag } from 'lucide-react';
 import { formatINR } from '../../data/defaultCatalog';
 import type { Product } from '../../types/store';
+import { ProductImage } from '../ProductImage';
 
 interface ProductDetailViewProps {
   product: Product;
@@ -16,6 +17,9 @@ export function ProductDetailView({
   onToggleWishlist,
   onAddToBag,
 }: ProductDetailViewProps) {
+  const images =
+    product.imageUrls && product.imageUrls.length > 0 ? product.imageUrls : [product.imageUrl];
+  const [activeImageIdx, setActiveImageIdx] = useState(0);
   const variantKeys = Object.keys(product.variants);
   const isSingleVariant = variantKeys.length === 1 && variantKeys[0] === 'One size';
   const [selectedSize, setSelectedSize] = useState<string | null>(
@@ -24,9 +28,13 @@ export function ProductDetailView({
   const [showGuide, setShowGuide] = useState(false);
 
   useEffect(() => {
+    setActiveImageIdx(0);
     setSelectedSize(isSingleVariant ? 'One size' : null);
     setShowGuide(false);
   }, [product.id, isSingleVariant]);
+
+  const safeIdx = Math.min(activeImageIdx, Math.max(0, images.length - 1));
+  const activeSrc = images[safeIdx] || product.imageUrl;
 
   const availableCount = selectedSize
     ? (product.variants[selectedSize] ?? 0)
@@ -34,36 +42,85 @@ export function ProductDetailView({
 
   return (
     <div className="space-y-5">
-      <div className="relative bg-[#cfcdc7] overflow-hidden">
-        <img
-          src={product.imageUrl}
-          alt={`${product.color} ${product.name}`}
-          referrerPolicy="no-referrer"
-          className="w-full max-h-[38vh] object-contain mx-auto"
-        />
-        <button
-          type="button"
-          onClick={() => onToggleWishlist(product.id)}
-          aria-label={isSaved ? 'Remove from wishlist' : 'Save to wishlist'}
-          aria-pressed={isSaved}
-          className="absolute top-3 right-3 w-9 h-9 rounded-full bg-[#f7f6f2] flex items-center justify-center hover:scale-110 transition-transform cursor-pointer"
-        >
-          <Heart
-            className={`w-4 h-4 ${isSaved ? 'fill-[#fa291b] text-[#fa291b]' : 'text-[#0b0b0c]'}`}
+      <div className="space-y-2.5">
+        <div className="relative bg-[#cfcdc7] overflow-hidden">
+          <ProductImage
+            src={activeSrc}
+            alt={product.color ? `${product.color} ${product.name}` : product.name}
+            className="w-full max-h-[38vh] object-contain mx-auto"
           />
-        </button>
+          <button
+            type="button"
+            onClick={() => onToggleWishlist(product.id)}
+            aria-label={isSaved ? 'Remove from wishlist' : 'Save to wishlist'}
+            aria-pressed={isSaved}
+            className="absolute top-3 right-3 w-10 h-10 sm:w-9 sm:h-9 rounded-full bg-[#f7f6f2] flex items-center justify-center hover:scale-110 transition-transform cursor-pointer"
+          >
+            <Heart
+              className={`w-4 h-4 ${isSaved ? 'fill-[#fa291b] text-[#fa291b]' : 'text-[#0b0b0c]'}`}
+            />
+          </button>
+
+          {images.length > 1 && (
+            <>
+              <button
+                type="button"
+                aria-label="Previous image"
+                onClick={() =>
+                  setActiveImageIdx((prev) => (prev - 1 + images.length) % images.length)
+                }
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-[#0b0b0c]/80 text-white flex items-center justify-center hover:bg-[#0b0b0c] transition-colors cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Next image"
+                onClick={() => setActiveImageIdx((prev) => (prev + 1) % images.length)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-[#0b0b0c]/80 text-white flex items-center justify-center hover:bg-[#0b0b0c] transition-colors cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+              <span className="tabular-nums absolute bottom-2.5 right-3 bg-[#0b0b0c]/80 text-white text-xs px-2 py-0.5">
+                {safeIdx + 1} / {images.length}
+              </span>
+            </>
+          )}
+        </div>
+
+        {images.length > 1 && (
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {images.map((src, idx) => (
+              <button
+                key={`${src}-${idx}`}
+                type="button"
+                onClick={() => setActiveImageIdx(idx)}
+                aria-label={`View photo ${idx + 1}`}
+                className={`w-14 h-14 shrink-0 overflow-hidden bg-[#cfcdc7] border-2 transition-colors cursor-pointer ${
+                  idx === safeIdx ? 'border-[#0b0b0c]' : 'border-transparent opacity-70 hover:opacity-100'
+                }`}
+              >
+                <ProductImage
+                  src={src}
+                  alt={`${product.name} photo ${idx + 1}`}
+                  className="w-full h-full object-cover"
+                />
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div>
         <div className="text-xs font-ui uppercase tracking-wider text-[#585855]">
-          {product.dropLabel} · {product.category}
+          {product.category}
         </div>
         <h3 className="font-ui uppercase text-2xl mt-1 text-[#0b0b0c]">{product.name}</h3>
         <div className="flex items-baseline justify-between mt-2">
           <span className="text-xl font-bold tabular-nums text-[#0b0b0c]">
             {formatINR(product.price)}
           </span>
-          <span className="text-sm text-[#585855]">{product.color}</span>
+          {product.color && <span className="text-sm text-[#585855]">{product.color}</span>}
         </div>
       </div>
 

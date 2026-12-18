@@ -2,9 +2,11 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ORDER_STATUS_LABELS, formatINR } from '../../data/defaultCatalog';
 import {
   adminDeleteProduct,
+  adminDeleteProductImage,
   adminSaveProduct,
   adminSaveStoreConfig,
   adminUpdateOrder,
+  adminUploadProductImage,
   verifyOrderPayment,
 } from '../../lib/storeService';
 import type {
@@ -13,6 +15,8 @@ import type {
   Product,
   StoreConfig,
 } from '../../types/store';
+import { ProductImage } from '../ProductImage';
+import { ImageGalleryEditor } from './ImageGalleryEditor';
 
 interface AdminConsoleViewProps {
   activeTab: 'orders' | 'catalog';
@@ -46,27 +50,23 @@ export function AdminConsoleView({
     Record<string, { qikinkOrderId: string; trackingUrl: string }>
   >({});
 
-  const [dropTitle, setDropTitle] = useState(storeConfig.dropTitle);
   const [newCategoryName, setNewCategoryName] = useState('');
 
   const [newName, setNewName] = useState('');
   const [newCategory, setNewCategory] = useState<string>(categories[0] || 'T-Shirts');
   const [sizingMode, setSizingMode] = useState<'apparel' | 'onesize'>('apparel');
   const [newPrice, setNewPrice] = useState('999');
-  const [newColor, setNewColor] = useState('Washed black');
+  const [newColor, setNewColor] = useState('');
   const [newDesc, setNewDesc] = useState('');
-  const [newImage, setNewImage] = useState('');
-  const [newDropLabel, setNewDropLabel] = useState('Drop 001');
+  const [newImages, setNewImages] = useState<string[]>([]);
+  const [imageProcessing, setImageProcessing] = useState(false);
   const [newSkuPrefix, setNewSkuPrefix] = useState('BS-01');
   const [newStockQty, setNewStockQty] = useState('15');
 
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [priceDraft, setPriceDraft] = useState<string>('');
   const [variantDraft, setVariantDraft] = useState<Record<string, number>>({});
-
-  useEffect(() => {
-    setDropTitle(storeConfig.dropTitle);
-  }, [storeConfig]);
+  const [editImages, setEditImages] = useState<string[]>([]);
 
   useEffect(() => {
     if (categories.length > 0 && !categories.includes(newCategory)) {
@@ -129,15 +129,19 @@ export function AdminConsoleView({
 
   async function handleAddProduct(e: FormEvent) {
     e.preventDefault();
-    const priceNum = Number(newPrice);
-    const qtyNum = Math.max(0, Math.floor(Number(newStockQty) || 0));
-    const chosenCategory = newCategory.trim() || categories[0] || 'Merch';
-    if (!newName.trim() || !Number.isFinite(priceNum) || priceNum <= 0) {
-      onNotify('Enter a valid product name and INR price.');
+    const cleanedName = newName.trim().slice(0, 90);
+    const priceNum = Math.round(Number(newPrice));
+    const qtyNum = Math.min(10000, Math.max(0, Math.floor(Number(newStockQty) || 0)));
+    const chosenCategory = (newCategory.trim() || categories[0] || 'Merch').slice(0, 40);
+    const cleanedDesc = (newDesc.trim() || 'Limited Desi Hip-Hop drop piece.').slice(0, 1000);
+    const cleanedColor = newColor.trim().slice(0, 40);
+
+    if (!cleanedName || !Number.isFinite(priceNum) || priceNum <= 0 || priceNum > 1000000) {
+      onNotify('Enter a valid product name and INR price (₹1 – ₹10,00,000).');
       return;
     }
-    if (!newImage.trim()) {
-      onNotify('Enter an image URL or path for the product.');
+    if (newImages.length === 0) {
+      onNotify('Upload at least 1 product image from your device storage.');
       return;
     }
 
@@ -146,7 +150,7 @@ export function AdminConsoleView({
       sizingMode === 'apparel'
         ? { S: qtyNum, M: qtyNum, L: qtyNum, XL: qtyNum, XXL: qtyNum }
         : { 'One size': qtyNum };
-    const prefix = newSkuPrefix.trim().toUpperCase() || 'BS-SKU';
+    const prefix = (newSkuPrefix.trim().toUpperCase() || 'BS-SKU').slice(0, 56);
     const qikinkSkus: Record<string, string> =
       sizingMode === 'apparel'
         ? {
@@ -160,27 +164,36 @@ export function AdminConsoleView({
 
     setBusyId('add-product');
     try {
+      const uploadedRefs: string[] = [];
+      for (const img of newImages) {
+        if (img.startsWith('data:')) {
+          uploadedRefs.push(await adminUploadProductImage(img));
+        } else {
+          uploadedRefs.push(img);
+        }
+      }
       await adminSaveProduct(
         {
           id,
-          name: newName.trim(),
-          price: Math.round(priceNum),
+          name: cleanedName,
+          price: priceNum,
           category: chosenCategory,
-          color: newColor.trim() || 'Black',
-          description: newDesc.trim() || 'Limited Desi Hip-Hop drop piece.',
-          imageUrl: newImage.trim(),
+          color: cleanedColor,
+          description: cleanedDesc,
+          imageUrl: uploadedRefs[0],
+          imageUrls: uploadedRefs,
           variants,
           qikinkSkus,
-          dropLabel: newDropLabel.trim() || 'Drop 001',
           active: true,
-          sortOrder: products.length,
+          sortOrder: Math.min(10000, products.length),
         },
         true,
       );
       setNewName('');
+      setNewColor('');
       setNewDesc('');
-      setNewImage('');
-      onNotify(`${newName.trim()} added to catalog.`);
+      setNewImages([]);
+      onNotify(`${cleanedName} added to catalog.`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not save product.');
     } finally {
@@ -241,7 +254,7 @@ export function AdminConsoleView({
                   <div className="space-y-1 text-xs">
                     {order.items.map((item, idx) => (
                       <div key={idx} className="text-[#2c2c2a]">
-                        {item.name} ({item.color}, {item.size}) × {item.quantity}
+                        {item.name} ({[item.color, item.size].filter(Boolean).join(', ')}) × {item.quantity}
                         {item.qikinkSku ? ` · SKU: ${item.qikinkSku}` : ''}
                       </div>
                     ))}
@@ -419,41 +432,6 @@ export function AdminConsoleView({
             )}
           </div>
 
-          <div className="bg-[#eceae4] p-4 border border-[#d4d1c9] space-y-3">
-            <h3 className="font-ui uppercase text-base">Drop Title</h3>
-            <label className="block text-xs">
-              Active Drop Label
-              <input
-                value={dropTitle}
-                onChange={(e) => setDropTitle(e.target.value)}
-                className="mt-1 w-full bg-white border border-[#bdbab0] px-2.5 py-2 text-sm"
-              />
-            </label>
-            <button
-              type="button"
-              disabled={busyId === 'save-config'}
-              onClick={async () => {
-                setBusyId('save-config');
-                try {
-                  await adminSaveStoreConfig({
-                    dropTitle: dropTitle.trim() || 'Drop 001',
-                    freeShippingThreshold: storeConfig.freeShippingThreshold,
-                    shippingFee: storeConfig.shippingFee,
-                    categories,
-                  });
-                  onNotify('Drop settings saved.');
-                } catch (err) {
-                  onNotify(err instanceof Error ? err.message : 'Save failed.');
-                } finally {
-                  setBusyId(null);
-                }
-              }}
-              className="font-ui uppercase text-xs bg-[#0b0b0c] text-white px-4 py-2.5 tracking-wider cursor-pointer"
-            >
-              Save drop title
-            </button>
-          </div>
-
           <form
             onSubmit={handleAddProduct}
             className="bg-white p-4 border border-[#d4d1c9] space-y-3"
@@ -534,45 +512,32 @@ export function AdminConsoleView({
                 />
               </label>
               <label className="block text-xs">
-                Color
+                Color (optional)
                 <input
-                  required
                   value={newColor}
                   onChange={(e) => setNewColor(e.target.value)}
-                  className="mt-1 w-full border border-[#bdbab0] px-2.5 py-2 sm:py-1.5 text-sm"
-                />
-              </label>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <label className="block text-xs">
-                Drop Label
-                <input
-                  value={newDropLabel}
-                  onChange={(e) => setNewDropLabel(e.target.value)}
-                  className="mt-1 w-full border border-[#bdbab0] px-2.5 py-2 sm:py-1.5 text-sm"
-                />
-              </label>
-              <label className="block text-xs">
-                Qikink SKU Prefix
-                <input
-                  value={newSkuPrefix}
-                  onChange={(e) => setNewSkuPrefix(e.target.value)}
+                  placeholder="e.g. Washed black"
                   className="mt-1 w-full border border-[#bdbab0] px-2.5 py-2 sm:py-1.5 text-sm"
                 />
               </label>
             </div>
 
             <label className="block text-xs">
-              Image Path or URL
+              Qikink SKU Prefix
               <input
-                required
-                value={newImage}
-                onChange={(e) => setNewImage(e.target.value)}
-                placeholder="https://... or /assets/..."
-                className="mt-1 w-full border border-[#bdbab0] px-2.5 py-1.5 text-xs"
+                value={newSkuPrefix}
+                onChange={(e) => setNewSkuPrefix(e.target.value)}
+                className="mt-1 w-full border border-[#bdbab0] px-2.5 py-2 sm:py-1.5 text-sm"
               />
             </label>
+
+            <ImageGalleryEditor
+              images={newImages}
+              onChange={setNewImages}
+              processing={imageProcessing}
+              onProcessingChange={setImageProcessing}
+              onNotify={onNotify}
+            />
 
             <label className="block text-xs">
               Description
@@ -588,8 +553,8 @@ export function AdminConsoleView({
 
             <button
               type="submit"
-              disabled={busyId === 'add-product'}
-              className="font-ui uppercase text-xs bg-[#fa291b] hover:bg-[#c7190b] text-white px-4 py-2.5 tracking-wider cursor-pointer"
+              disabled={busyId === 'add-product' || imageProcessing}
+              className="font-ui uppercase text-xs bg-[#fa291b] hover:bg-[#c7190b] disabled:opacity-50 text-white px-4 py-2.5 tracking-wider cursor-pointer"
             >
               Add product
             </button>
@@ -606,22 +571,39 @@ export function AdminConsoleView({
                   return (
                     <div key={p.id} className="py-3 space-y-2">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-semibold">
-                          {p.name}{' '}
-                          <span className="text-xs font-normal text-[#585855] tabular-nums">
-                            ({p.category} · {formatINR(p.price)})
-                          </span>
-                        </span>
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <ProductImage
+                            src={p.imageUrls?.[0] || p.imageUrl}
+                            alt={p.name}
+                            className="w-10 h-10 object-cover bg-[#cfcdc7] border border-[#bdbab0] shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <span className="text-sm font-semibold block truncate">{p.name}</span>
+                            <span className="text-xs text-[#585855] tabular-nums">
+                              {p.category} · {formatINR(p.price)} ·{' '}
+                              {(p.imageUrls?.length ?? (p.imageUrl ? 1 : 0))} photo
+                              {(p.imageUrls?.length ?? 1) === 1 ? '' : 's'}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-3 shrink-0">
                           <button
                             type="button"
                             onClick={() => {
                               if (isEditing) {
                                 setEditingProductId(null);
+                                setEditImages([]);
                               } else {
+                                const initialImages =
+                                  p.imageUrls && p.imageUrls.length > 0
+                                    ? [...p.imageUrls]
+                                    : p.imageUrl
+                                      ? [p.imageUrl]
+                                      : [];
                                 setEditingProductId(p.id);
                                 setPriceDraft(String(p.price));
                                 setVariantDraft({ ...p.variants });
+                                setEditImages(initialImages);
                               }
                             }}
                             className="text-xs underline underline-offset-4 cursor-pointer"
@@ -636,7 +618,11 @@ export function AdminConsoleView({
                                 return;
                               }
                               try {
-                                await adminDeleteProduct(p.id);
+                                const allImgs =
+                                  p.imageUrls && p.imageUrls.length > 0
+                                    ? p.imageUrls
+                                    : p.imageUrl;
+                                await adminDeleteProduct(p.id, allImgs);
                                 setConfirmDeleteProductId(null);
                                 onNotify(`Removed ${p.name}.`);
                               } catch (err) {
@@ -651,12 +637,21 @@ export function AdminConsoleView({
                       </div>
 
                       {isEditing && (
-                        <div className="bg-[#eceae4] p-3 space-y-2.5">
+                        <div className="bg-[#eceae4] p-3 space-y-3">
+                          <ImageGalleryEditor
+                            images={editImages}
+                            onChange={setEditImages}
+                            processing={imageProcessing}
+                            onProcessingChange={setImageProcessing}
+                            onNotify={onNotify}
+                            compact
+                          />
                           <label className="text-xs block">
                             Price (₹)
                             <input
                               type="number"
                               min={1}
+                              max={1000000}
                               value={priceDraft}
                               onChange={(e) => setPriceDraft(e.target.value)}
                               className="mt-1 w-full bg-white border border-[#bdbab0] px-2 py-1 text-xs tabular-nums"
@@ -674,7 +669,10 @@ export function AdminConsoleView({
                                   onChange={(e) =>
                                     setVariantDraft({
                                       ...variantDraft,
-                                      [size]: Math.max(0, Math.floor(Number(e.target.value) || 0)),
+                                      [size]: Math.min(
+                                        10000,
+                                        Math.max(0, Math.floor(Number(e.target.value) || 0)),
+                                      ),
                                     })
                                   }
                                   className="mt-1 w-full bg-white border border-[#bdbab0] px-2 py-1 text-xs tabular-nums"
@@ -684,24 +682,59 @@ export function AdminConsoleView({
                           </div>
                           <button
                             type="button"
+                            disabled={busyId === `edit-${p.id}` || imageProcessing}
                             onClick={async () => {
                               const nextPrice = Math.round(Number(priceDraft) || p.price);
-                              if (nextPrice <= 0) {
-                                onNotify('Enter a valid price.');
+                              if (nextPrice <= 0 || nextPrice > 1000000) {
+                                onNotify('Enter a valid price (₹1 – ₹10,00,000).');
                                 return;
                               }
+                              if (editImages.length === 0) {
+                                onNotify('Keep at least 1 product image.');
+                                return;
+                              }
+                              setBusyId(`edit-${p.id}`);
                               try {
+                                const prevImages =
+                                  p.imageUrls && p.imageUrls.length > 0
+                                    ? p.imageUrls
+                                    : p.imageUrl
+                                      ? [p.imageUrl]
+                                      : [];
+                                const finalUrls: string[] = [];
+                                for (const img of editImages) {
+                                  if (img.startsWith('data:')) {
+                                    finalUrls.push(await adminUploadProductImage(img));
+                                  } else {
+                                    finalUrls.push(img);
+                                  }
+                                }
                                 await adminSaveProduct(
-                                  { ...p, price: nextPrice, variants: variantDraft },
+                                  {
+                                    ...p,
+                                    price: nextPrice,
+                                    variants: variantDraft,
+                                    imageUrl: finalUrls[0],
+                                    imageUrls: finalUrls,
+                                  },
                                   false,
                                 );
+                                const removedImages = prevImages.filter(
+                                  (oldUrl) => !finalUrls.includes(oldUrl),
+                                );
+                                await Promise.all(
+                                  removedImages.map((url) => adminDeleteProductImage(url)),
+                                );
                                 setEditingProductId(null);
+                                setEditImages([]);
                                 onNotify(`Updated ${p.name}.`);
                               } catch (err) {
                                 onNotify(err instanceof Error ? err.message : 'Update failed.');
+                              } finally {
+                                setBusyId(null);
                               }
                             }}
-                            className="font-ui uppercase text-xs bg-[#0b0b0c] text-white px-3 py-1.5 cursor-pointer"
+                            className="font-ui uppercase text-xs bg-[#0b0b0c] text-white px-3 py-1.5 disabled:opacity-50 cursor-pointer"
                           >
                             Save changes
                           </button>
